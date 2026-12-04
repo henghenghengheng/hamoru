@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#16120f">
+<title>Latency test — Hand Harmoniser</title>
+<meta name="description" content="Measure how long your voice takes to get from the mic to your headphones in this browser.">
+<style>
+  :root { --bg:#16120f; --panel:#221b16; --line:#3a302a; --text:#efe6d8; --muted:#b5a894; --accent:#ef6b4d; --good:#7fc47a; --ok:#e3b84f; --bad:#ef6b4d; --dock:84px; }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust:100%; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family: -apple-system, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+
+  /* Top bar */
+  .top { position:sticky; top:0; z-index:2; background:rgba(22,18,15,.92); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
+         border-bottom:1px solid var(--line); padding: calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 16px) 10px calc(env(safe-area-inset-left) + 16px);
+         display:flex; align-items:center; gap:12px; }
+  .top a { color:var(--accent); text-decoration:none; font-size:16px; padding:8px 0; min-height:44px; display:flex; align-items:center; }
+  .top h1 { margin:0; font-size:17px; font-weight:600; flex:1; text-align:right; }
+
+  /* One column, phone-width; centred on bigger screens. Bottom padding clears the dock. */
+  main { max-width:520px; margin:0 auto; display:flex; flex-direction:column; gap:12px;
+         padding: 12px calc(env(safe-area-inset-right) + 12px) calc(var(--dock) + env(safe-area-inset-bottom) + 16px) calc(env(safe-area-inset-left) + 12px); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:16px; display:flex; flex-direction:column; gap:12px; }
+
+  /* Result */
+  .result { align-items:center; text-align:center; padding:22px 16px; }
+  .big { font-size:64px; font-weight:700; letter-spacing:-.02em; line-height:1; font-variant-numeric: tabular-nums; }
+  .big small { font-size:22px; font-weight:500; color:var(--muted); margin-left:4px; }
+  .sub { color:var(--muted); font-size:15px; margin:0; }
+  .verdict { font-size:15px; line-height:1.45; margin:0; }
+  .progress { width:100%; height:6px; background:#0d0b09; border-radius:3px; overflow:hidden; }
+  .progress > div { height:100%; width:0; background:var(--accent); transition:width .2s; }
+  .chips { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; font-family: ui-monospace, Menlo, monospace; font-size:12px; }
+  .chips span { background:#0d0b09; border:1px solid var(--line); border-radius:6px; padding:3px 6px; }
+  .chips span.miss { color:var(--muted); }
+
+  /* Controls */
+  .label { font-size:13px; color:var(--muted); display:flex; justify-content:space-between; }
+  .meter { height:14px; background:#0d0b09; border-radius:7px; overflow:hidden; }
+  .meter > div { height:100%; width:0; background:var(--good); transition:width 50ms linear; }
+  input[type=range] { width:100%; height:44px; accent-color:var(--accent); margin:0; }
+  .note { color:var(--muted); font-size:15px; line-height:1.55; margin:0; }
+  .note li { margin-bottom:6px; }
+  .note ul { padding-left:18px; margin-top:6px; }
+  .note ol { padding-left:20px; margin:0; }
+  .warn { background:#3a2418; border:1px solid #6b3a22; color:#f3d2bf; padding:12px 14px; border-radius:12px; font-size:14px; line-height:1.5; }
+  .status { font-family: ui-monospace, Menlo, monospace; font-size:12px; color:var(--muted); line-height:1.7; white-space:pre-line; word-break:break-word; }
+
+  details.card { gap:0; padding:0; }
+  details summary { list-style:none; cursor:pointer; padding:16px; min-height:52px; font-size:16px; font-weight:600; display:flex; justify-content:space-between; align-items:center; }
+  details summary::-webkit-details-marker { display:none; }
+  details summary::after { content:"＋"; color:var(--muted); font-weight:400; }
+  details[open] summary::after { content:"－"; }
+  details > .body { padding:0 16px 16px; display:flex; flex-direction:column; gap:12px; }
+
+  button { font: inherit; font-size:17px; font-weight:600; border:0; border-radius:14px; min-height:56px; padding:0 18px; cursor:pointer; color:var(--text); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .ghost { background:transparent; border:1px solid #5a4d43; }
+
+  /* Bottom dock: the main actions live within thumb reach. */
+  .dock { position:fixed; left:0; right:0; bottom:0; z-index:2; background:rgba(22,18,15,.94); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
+          border-top:1px solid var(--line); padding: 12px calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 12px) calc(env(safe-area-inset-left) + 12px); }
+  .dock .inner { max-width:520px; margin:0 auto; display:flex; gap:10px; }
+  .dock button { flex:1; }
+  .primary { background:var(--accent); color:#16120f; }
+  .secondary { background:#3a302a; }
+  .dock button[aria-pressed="true"] { background:var(--text); color:#16120f; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header class="top">
+  <a href="./">‹ Harmoniser</a>
+  <h1>Latency test</h1>
+</header>
+
+<main>
+  <section class="card result" aria-live="polite">
+    <div class="big" id="median">–<small>ms</small></div>
+    <p class="sub" id="range">Mic → browser → headphones</p>
+    <div class="progress" id="progress" hidden><div id="progressBar"></div></div>
+    <p class="verdict" id="verdict"></p>
+    <div class="chips" id="chips" aria-label="Individual measurements"></div>
+  </section>
+
+  <section class="card">
+    <div class="label"><span>Mic level</span><span id="engineTag"></span></div>
+    <div class="meter"><div id="levelBar"></div></div>
+    <div id="gainRow" hidden>
+      <div class="label"><span>Your voice in headphones</span></div>
+      <input id="gain" type="range" min="0" max="1.5" step="0.01" value="0.8" aria-label="Your voice in headphones">
+      <p class="note">Sing and listen. This is your voice with nothing added except the delay: the harmoniser starts from here.</p>
+    </div>
+    <p class="note" id="status">Plug in wired headphones, then tap Start.</p>
+  </section>
+
+  <div class="warn"><strong>Wired headphones only.</strong> In Monitor the speaker will feed back into the mic, and Bluetooth adds far too much delay. Turn off Silent mode if you hear nothing.</div>
+
+  <details class="card" id="howTo" open>
+    <summary>How to run the test</summary>
+    <div class="body note">
+      <ol>
+        <li>Plug in wired headphones and tap <b>Start</b>.</li>
+        <li>Make a loopback, so the headphones play into the mic:
+          <ul>
+            <li><b>EarPods / headset with a mic:</b> hold one earbud right against the little mic on the cable.</li>
+            <li><b>Headphones without a mic:</b> hold an earbud against the phone's bottom mic.</li>
+            <li><b>Audio interface:</b> patch its output into its input.</li>
+          </ul>
+        </li>
+        <li>Turn the volume up, tap <b>Run test</b> and keep still for about 10 seconds (20 pings).</li>
+      </ol>
+      <p class="note">Rough guide: under 12 ms feels close to instant; 12–25 ms is noticeable but usually workable; over 25 ms most singers find distracting.</p>
+    </div>
+  </details>
+
+  <details class="card">
+    <summary>Device details</summary>
+    <div class="body">
+      <div class="status" id="details">Not started.</div>
+      <button id="copyBtn" class="ghost" type="button" disabled>Copy results</button>
+    </div>
+  </details>
+</main>
+
+<nav class="dock" aria-label="Actions">
+  <div class="inner">
+    <button id="startBtn" class="primary" type="button">Start</button>
+    <button id="monitorBtn" class="secondary" type="button" aria-pressed="false" hidden>Monitor</button>
+    <button id="testBtn" class="primary" type="button" aria-pressed="false" hidden>Run test</button>
+  </div>
+</nav>
+
+<script src="latency-worklet.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const PINGS = 20;
+
+let ctx = null, engine = null, stream = null, mode = "off";
+let latencies = [], missed = 0, blockSize = 0, level = 0;
+
+$("startBtn").addEventListener("click", start);
+$("monitorBtn").addEventListener("click", () => setMode(mode === "monitor" ? "off" : "monitor"));
+$("testBtn").addEventListener("click", () => setMode(mode === "test" ? "off" : "test"));
+$("gain").addEventListener("input", () => engine && engine.send({ gain: +$("gain").value }));
+$("copyBtn").addEventListener("click", copyResults);
+
+async function start() {
+  $("startBtn").disabled = true;
+  // iOS only lets audio start inside the tap itself, so create and resume the context before any await.
+  try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (e) {}
+  const AC = window.AudioContext || window.webkitAudioContext;
+  ctx = new AC({ latencyHint: "interactive" });
+  ctx.resume();
+  let step = "microphone";
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error("this page needs to be opened from an https:// address");
+    }
+    setStatus("Starting microphone…");
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+    });
+    // Safari crackles when the context's rate differs from the mic's: rebuild at the mic's rate.
+    const micRate = stream.getAudioTracks()[0]?.getSettings?.().sampleRate;
+    if (micRate && micRate !== ctx.sampleRate) {
+      try {
+        await ctx.close();
+        ctx = new AC({ latencyHint: "interactive", sampleRate: micRate });
+      } catch (e) { ctx = new AC({ latencyHint: "interactive" }); }
+    }
+    await ctx.resume().catch(() => {});
+    if (ctx.state !== "running") {
+      setStatus("Tap anywhere to turn the sound on.");
+      await new Promise((res) => document.addEventListener("pointerdown", () => ctx.resume().then(res), { once: true }));
+    }
+
+    step = "audio engine";
+    engine = await makeEngine(ctx, onEngineMessage);
+    const src = ctx.createMediaStreamSource(stream);
+    src.connect(engine.input);
+    engine.output.connect(ctx.destination);
+    engine.send({ gain: +$("gain").value, mode: "off" });
+
+    try { if (navigator.wakeLock) await navigator.wakeLock.request("screen"); } catch (e) {}
+    document.addEventListener("visibilitychange", async () => {
+      if (document.visibilityState === "visible") {
+        ctx.resume();
+        try { if (navigator.wakeLock) await navigator.wakeLock.request("screen"); } catch (e) {}
+      }
+    });
+    $("startBtn").hidden = true;
+    $("monitorBtn").hidden = $("testBtn").hidden = false;
+    $("engineTag").textContent = engine.kind + " · " + (ctx.sampleRate / 1000) + " kHz";
+    setStatus("Ready. Make a loopback, then tap Run test, or tap Monitor to hear yourself.");
+    showDetails();
+    setInterval(showDetails, 1000);
+  } catch (err) {
+    setStatus("Couldn’t start (" + step + "): " + (err && err.message ? err.message : err));
+    $("startBtn").disabled = false;
+  }
+}
+
+// AudioWorklet from its own file; ScriptProcessor if the browser refuses it.
+// Both run the same LoopbackCore, so results are comparable.
+async function makeEngine(ctx, onMessage) {
+  try {
+    await ctx.audioWorklet.addModule("latency-worklet.js");
+    const node = new AudioWorkletNode(ctx, "loopback", {
+      numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
+      channelCount: 1, channelCountMode: "explicit", channelInterpretation: "speakers"
+    });
+    node.port.onmessage = (e) => onMessage(e.data);
+    return { kind: "AudioWorklet", input: node, output: node, send: (m) => node.port.postMessage(m) };
+  } catch (e) {
+    console.warn("AudioWorklet unavailable, using ScriptProcessor:", e);
+    const sp = ctx.createScriptProcessor(256, 1, 2);
+    const core = new LoopbackCore(ctx.sampleRate, onMessage);
+    sp.onaudioprocess = (ev) => {
+      const out = [ev.outputBuffer.getChannelData(0), ev.outputBuffer.getChannelData(1)];
+      core.process(ev.inputBuffer.getChannelData(0), out, out[0].length);
+    };
+    return { kind: "ScriptProcessor", input: sp, output: sp, send: (m) => core.message(m) };
+  }
+}
+
+function onEngineMessage(m) {
+  if (m.type === "level") {
+    blockSize = m.block;
+    level = Math.max(m.peak, level * 0.8);
+    $("levelBar").style.width = Math.min(100, Math.sqrt(level) * 100) + "%";
+    return;
+  }
+  if (mode !== "test") return;
+  if (m.type === "latency") latencies.push((m.frames / ctx.sampleRate) * 1000);
+  else if (m.type === "missed") missed++;
+  renderResults();
+  if (latencies.length + missed >= PINGS) {
+    setMode("off");
+    if (navigator.vibrate) navigator.vibrate(30);
+  }
+}
+
+function setMode(next) {
+  if (!engine) return;
+  mode = next;
+  if (next === "test") {
+    latencies = []; missed = 0;
+    $("howTo").open = false;
+  }
+  engine.send({ mode: next, reset: next === "test" });
+  $("monitorBtn").setAttribute("aria-pressed", String(next === "monitor"));
+  $("testBtn").setAttribute("aria-pressed", String(next === "test"));
+  $("monitorBtn").textContent = next === "monitor" ? "Stop monitor" : "Monitor";
+  $("testBtn").textContent = next === "test" ? "Stop test" : "Run test";
+  $("gainRow").hidden = next !== "monitor";
+  setStatus(next === "test" ? "Listening for pings… keep still."
+    : next === "monitor" ? "Monitoring: you should hear yourself."
+    : "Ready.");
+  renderResults();
+}
+
+function median(sorted) {
+  const n = sorted.length;
+  return n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
+}
+
+function renderResults() {
+  const done = latencies.length + missed;
+  $("progress").hidden = mode !== "test";
+  $("progressBar").style.width = (100 * done / PINGS) + "%";
+  $("chips").innerHTML = latencies.map((v) => `<span>${v.toFixed(1)}</span>`).join("") +
+    (missed ? `<span class="miss">${missed} missed</span>` : "");
+  $("copyBtn").disabled = latencies.length === 0;
+
+  if (!latencies.length) {
+    $("median").innerHTML = "–<small>ms</small>";
+    $("range").textContent = mode === "test" ? `Listening… ${done}/${PINGS}` : "Mic → browser → headphones";
+    $("verdict").style.color = "var(--muted)";
+    $("verdict").textContent = mode !== "test" && missed
+      ? "Nothing came back. Turn the volume up and hold the earbud closer to the mic." : "";
+    return;
+  }
+  const s = [...latencies].sort((a, b) => a - b);
+  const med = median(s);
+  $("median").innerHTML = `${med.toFixed(1)}<small>ms</small>`;
+  $("range").textContent = `median · ${s[0].toFixed(1)}–${s[s.length - 1].toFixed(1)} ms` +
+    (missed ? ` · ${missed} missed` : "") + (mode === "test" ? ` · ${done}/${PINGS}` : "");
+  let colour, text;
+  if (med < 12) { colour = "var(--good)"; text = "Feels close to instant. Good enough to sing with."; }
+  else if (med < 25) { colour = "var(--ok)"; text = "Noticeable to most singers, but usually workable."; }
+  else { colour = "var(--bad)"; text = "Most singers find this distracting. Try another browser or an audio interface."; }
+  $("verdict").style.color = colour;
+  $("verdict").textContent = text;
+}
+
+function detailLines() {
+  const ms = (s) => (typeof s === "number" && isFinite(s) ? (s * 1000).toFixed(1) + " ms" : "n/a");
+  const track = stream && stream.getAudioTracks()[0];
+  const set = track?.getSettings?.() || {};
+  return [
+    "Engine: " + engine.kind + (blockSize ? " · block " + blockSize : ""),
+    "Sample rate: " + ctx.sampleRate + " Hz",
+    "Browser estimates: base " + ms(ctx.baseLatency) + " · output " + ms(ctx.outputLatency) + " · input " + ms(set.latency),
+    "Mic: " + (track?.label || "unknown")
+  ];
+}
+
+function showDetails() { $("details").textContent = detailLines().join("\n"); }
+
+async function copyResults() {
+  const s = [...latencies].sort((a, b) => a - b);
+  const text = [
+    "Hand Harmoniser latency test — " + new Date().toLocaleString(),
+    navigator.userAgent,
+    ...detailLines(),
+    `Median ${median(s).toFixed(1)} ms · min ${s[0].toFixed(1)} · max ${s[s.length - 1].toFixed(1)} · ${s.length} pings, ${missed} missed`,
+    "All (ms): " + latencies.map((v) => v.toFixed(1)).join(", ")
+  ].join("\n");
+  try {
+    await navigator.clipboard.writeText(text);
+    $("copyBtn").textContent = "Copied";
+  } catch (e) {
+    prompt("Copy these results:", text);
+  }
+  setTimeout(() => ($("copyBtn").textContent = "Copy results"), 1500);
+}
+
+function setStatus(t) { $("status").textContent = t; }
+</script>
+</body>
+</html>

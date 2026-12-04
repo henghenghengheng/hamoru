@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hand Harmoniser — prototype</title>
+<style>
+  :root { --bg:#16120f; --panel:#221b16; --line:#3a302a; --text:#efe6d8; --muted:#b5a894; --accent:#ef6b4d; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding:20px 28px; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; gap:12px; align-items:baseline; justify-content:space-between; }
+  h1 { margin:0; font-size:22px; letter-spacing:.02em; }
+  header p { margin:0; color:var(--muted); font-size:14px; }
+  main { display:flex; flex-wrap:wrap; gap:24px; padding:24px 28px; }
+  .stage { flex: 999 1 640px; min-width:0; display:flex; flex-direction:column; gap:12px; }
+  canvas { width:100%; max-width:960px; aspect-ratio:4/3; background:#0d0b09; border-radius:12px; display:block; }
+  .panel { flex: 1 1 300px; min-width:0; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:20px; display:flex; flex-direction:column; gap:16px; align-self:flex-start; }
+  label { font-size:13px; color:var(--muted); display:flex; flex-direction:column; gap:6px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  .row > label { flex:1 1 120px; }
+  select, input[type=range] { width:100%; }
+  select { background:#0d0b09; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:10px; font-size:15px; }
+  .check { flex-direction:row; align-items:center; gap:10px; color:var(--text); font-size:14px; }
+  button { font-size:16px; font-weight:600; border:0; border-radius:999px; padding:14px 22px; cursor:pointer; min-height:48px; }
+  #startBtn { background:var(--accent); color:#16120f; }
+  #recBtn { background:transparent; color:var(--text); border:1px solid #5a4d43; }
+  #recBtn.on { background:#c0392b; border-color:#c0392b; color:#fff; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .status { font-family: ui-monospace, Menlo, monospace; font-size:13px; color:var(--muted); line-height:1.7; white-space:pre-line; }
+  .warn { background:#3a2418; border:1px solid #6b3a22; color:#f3d2bf; padding:12px 14px; border-radius:10px; font-size:14px; line-height:1.5; }
+  table { border-collapse:collapse; font-size:14px; width:100%; }
+  td { padding:6px 4px; border-bottom:1px solid var(--line); }
+  td:first-child { color:var(--accent); font-weight:700; width:40px; }
+  #downloads a { color:var(--accent); display:block; margin-top:6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Hand Harmoniser <span style="color:var(--muted); font-weight:400">— prototype</span></h1>
+  <p>Sing, then hold up fingers on your right hand to add harmony voices.</p>
+</header>
+<main>
+  <section class="stage">
+    <canvas id="view" width="640" height="480" aria-label="Camera view with hand tracking"></canvas>
+    <div class="status" id="status">Press Start, then allow camera and microphone.</div>
+  </section>
+
+  <aside class="panel">
+    <div class="warn"><strong>Use wired headphones.</strong> Speakers will feed back into the mic, and Bluetooth earbuds add too much delay to sing along with.</div>
+
+    <div class="row">
+      <button id="startBtn" type="button">Start</button>
+      <button id="recBtn" type="button" disabled>Record video</button>
+    </div>
+
+    <div class="row">
+      <label>Key
+        <select id="key">
+          <option value="0">C</option><option value="1">C♯ / D♭</option><option value="2">D</option><option value="3">E♭</option><option value="4">E</option><option value="5">F</option><option value="6">F♯ / G♭</option><option value="7">G</option><option value="8">A♭</option><option value="9">A</option><option value="10">B♭</option><option value="11">B</option>
+        </select>
+      </label>
+      <label>Scale
+        <select id="scale"><option value="major">Major</option><option value="minor">Minor</option></select>
+      </label>
+    </div>
+
+    <label>Harmony mode
+      <select id="mode">
+        <option value="snap">Snap to key (follows your pitch)</option>
+        <option value="fixed">Fixed intervals (no pitch tracking)</option>
+      </select>
+    </label>
+
+    <label>Harmony level <input id="level" type="range" min="0" max="1" step="0.01" value="0.7"></label>
+    <label>Your voice in headphones <input id="dry" type="range" min="0" max="1" step="0.01" value="0.8"></label>
+    <label class="check"><input id="leftVol" type="checkbox"> Left-hand height controls harmony level</label>
+
+    <table aria-label="Finger mapping">
+      <tbody>
+        <tr><td>0</td><td>Fist / no hand: harmonies off</td></tr>
+        <tr><td>1</td><td>+ 3rd above</td></tr>
+        <tr><td>2</td><td>+ 5th above (triad)</td></tr>
+        <tr><td>3</td><td>+ octave below</td></tr>
+        <tr><td>4</td><td>+ octave above</td></tr>
+        <tr><td>5</td><td>+ 6th above (full choir)</td></tr>
+      </tbody>
+    </table>
+    <div id="downloads"></div>
+  </aside>
+</main>
+
+<video id="video" playsinline muted style="display:none"></video>
+
+<script type="module">
+import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+// ---------- Pitch-shifting harmoniser (AudioWorklet) ----------
+// Each voice is a classic two-tap delay-line pitch shifter with a sin² crossfade.
+const WORKLET_CODE = `
+class Harmoniser extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.N = 16384;
+    this.buf = new Float32Array(this.N);
+    this.w = 0;
+    this.W = 1536; // window in samples (~32 ms at 48 kHz): smaller = less delay, more grain
+    this.dry = 0.8; this.tdry = 0.8;
+    this.voices = [];
+    for (let i = 0; i < 5; i++) this.voices.push({ ratio: 1, target: 1, d: 0, gain: 0, tgain: 0, pan: 0 });
+    this.port.onmessage = (e) => {
+      const m = e.data;
+      if (m.voices) m.voices.forEach((v, i) => {
+        const vo = this.voices[i];
+        vo.target = Math.pow(2, v.semi / 12);
+        vo.tgain = v.gain;
+        vo.pan = v.pan;
+      });
+      if (m.dry !== undefined) this.tdry = m.dry;
+    };
+  }
+  read(delay) {
+    let p = this.w - delay;
+    while (p < 0) p += this.N;
+    const i = Math.floor(p), f = p - i;
+    const a = this.buf[i % this.N], b = this.buf[(i + 1) % this.N];
+    return a + (b - a) * f;
+  }
+  process(inputs, outputs) {
+    const inp = inputs[0] && inputs[0][0];
+    const out = outputs[0];
+    const L = out[0], R = out[1] || out[0];
+    const W = this.W, half = W / 2;
+    for (let s = 0; s < L.length; s++) {
+      const x = inp ? inp[s] : 0;
+      this.buf[this.w] = x;
+      this.dry += (this.tdry - this.dry) * 0.001;
+      let l = x * this.dry, r = x * this.dry;
+      for (let k = 0; k < 5; k++) {
+        const v = this.voices[k];
+        v.gain += (v.tgain - v.gain) * 0.0015;
+        if (v.tgain === 0 && v.gain < 1e-4) { v.gain = 0; continue; }
+        v.ratio += (v.target - v.ratio) * 0.002;
+        v.d += 1 - v.ratio;
+        if (v.d < 0) v.d += W; else if (v.d >= W) v.d -= W;
+        const d1 = v.d, d2 = (v.d + half) % W;
+        const g1 = Math.pow(Math.sin(Math.PI * d1 / W), 2);
+        const y = (this.read(d1 + 2) * g1 + this.read(d2 + 2) * (1 - g1)) * v.gain;
+        const ang = (v.pan + 1) * Math.PI / 4;
+        l += y * Math.cos(ang);
+        r += y * Math.sin(ang);
+      }
+      L[s] = l; R[s] = r;
+      this.w = (this.w + 1) % this.N;
+    }
+    return true;
+  }
+}
+registerProcessor("harmoniser", Harmoniser);
+`;
+
+// ---------- Music helpers ----------
+const SCALES = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10] };
+const NOTE_NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
+// Voice order: each extra finger adds the next voice.
+const VOICES = [
+  { name: "3rd above",    steps: 2,  semi: 4,   pan: -0.5 },
+  { name: "5th above",    steps: 4,  semi: 7,   pan: 0.5 },
+  { name: "octave below", steps: -7, semi: -12, pan: 0 },
+  { name: "octave above", steps: 7,  semi: 12,  pan: -0.25 },
+  { name: "6th above",    steps: 5,  semi: 9,   pan: 0.3 }
+];
+
+function scaleNoteAt(index, root, scale) {
+  const oct = Math.floor(index / 7);
+  const deg = ((index % 7) + 7) % 7;
+  return root + oct * 12 + scale[deg];
+}
+function nearestIndex(midi, root, scale) {
+  const guess = Math.round(((midi - root) / 12) * 7);
+  let best = guess, bestErr = Infinity;
+  for (let i = guess - 3; i <= guess + 3; i++) {
+    const err = Math.abs(scaleNoteAt(i, root, scale) - midi);
+    if (err < bestErr) { bestErr = err; best = i; }
+  }
+  return best;
+}
+function midiName(m) {
+  const n = Math.round(m);
+  return NOTE_NAMES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1);
+}
+
+// YIN pitch detection on a block of samples. Returns Hz, or -1 when unvoiced.
+function detectPitch(buf, sr) {
+  let rms = 0;
+  for (let i = 0; i < buf.length; i++) rms += buf[i] * buf[i];
+  rms = Math.sqrt(rms / buf.length);
+  if (rms < 0.01) return -1;
+  const N = Math.floor(buf.length / 2);
+  const minLag = Math.floor(sr / 1000), maxLag = Math.min(N - 1, Math.floor(sr / 70));
+  const d = new Float32Array(maxLag + 1);
+  for (let tau = 1; tau <= maxLag; tau++) {
+    let sum = 0;
+    for (let i = 0; i < N; i++) { const diff = buf[i] - buf[i + tau]; sum += diff * diff; }
+    d[tau] = sum;
+  }
+  let running = 0;
+  const cm = new Float32Array(maxLag + 1);
+  cm[0] = 1;
+  for (let tau = 1; tau <= maxLag; tau++) { running += d[tau]; cm[tau] = running ? d[tau] * tau / running : 1; }
+  let tau = -1;
+  for (let t = minLag; t <= maxLag; t++) {
+    if (cm[t] < 0.15) { while (t + 1 <= maxLag && cm[t + 1] < cm[t]) t++; tau = t; break; }
+  }
+  if (tau < 0) return -1;
+  const x0 = cm[tau - 1] ?? cm[tau], x2 = cm[tau + 1] ?? cm[tau];
+  const denom = x0 + x2 - 2 * cm[tau];
+  const better = denom ? tau + (x0 - x2) / (2 * denom) : tau;
+  return sr / better;
+}
+
+// ---------- Finger counting from MediaPipe landmarks ----------
+function countFingers(lm, w, h) {
+  const P = (i) => ({ x: lm[i].x * w, y: lm[i].y * h });
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const wrist = P(0), palm = dist(wrist, P(9));
+  let c = 0;
+  for (const [tip, pip] of [[8, 6], [12, 10], [16, 14], [20, 18]]) {
+    if (dist(P(tip), wrist) > dist(P(pip), wrist) * 1.15) c++;
+  }
+  // Thumb: tip well away from the index knuckle and further out than its own joint.
+  if (dist(P(4), P(5)) > palm * 0.6 && dist(P(4), wrist) > dist(P(3), wrist)) c++;
+  return c;
+}
+
+// ---------- App ----------
+const $ = (id) => document.getElementById(id);
+const canvas = $("view"), g = canvas.getContext("2d"), video = $("video"), statusEl = $("status");
+let audioCtx, node, analyser, recDest, landmarker, lastVideoTime = -1;
+let stable = 0, candidate = 0, candidateSince = 0, lastMidi = null, leftLevel = 1;
+let recorder = null, chunks = [];
+const timeBuf = new Float32Array(2048);
+
+$("startBtn").addEventListener("click", start);
+$("recBtn").addEventListener("click", toggleRecording);
+$("dry").addEventListener("input", () => node && node.port.postMessage({ dry: +$("dry").value }));
+
+async function start() {
+  $("startBtn").disabled = true;
+  try {
+    statusEl.textContent = "Starting camera and microphone…";
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      video: { width: 640, height: 480, facingMode: "user" }
+    });
+    video.srcObject = stream;
+    await video.play();
+
+    audioCtx = new AudioContext({ latencyHint: "interactive" });
+    const url = URL.createObjectURL(new Blob([WORKLET_CODE], { type: "application/javascript" }));
+    await audioCtx.audioWorklet.addModule(url);
+    node = new AudioWorkletNode(audioCtx, "harmoniser", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+    const src = audioCtx.createMediaStreamSource(stream);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 2048;
+    src.connect(node);
+    src.connect(analyser);
+    node.connect(audioCtx.destination);
+    recDest = audioCtx.createMediaStreamDestination();
+    node.connect(recDest);
+    node.port.postMessage({ dry: +$("dry").value });
+
+    statusEl.textContent = "Loading hand tracking…";
+    const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    landmarker = await HandLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+        delegate: "GPU"
+      },
+      runningMode: "VIDEO",
+      numHands: 2
+    });
+    $("recBtn").disabled = false;
+    requestAnimationFrame(loop);
+  } catch (err) {
+    statusEl.textContent = "Couldn’t start: " + err.message;
+    $("startBtn").disabled = false;
+  }
+}
+
+function loop(now) {
+  const w = canvas.width, h = canvas.height;
+  let hands = [];
+  if (video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    const res = landmarker.detectForVideo(video, now);
+    hands = res.landmarks || [];
+    loop.lastHands = hands;
+  } else {
+    hands = loop.lastHands || [];
+  }
+
+  // Draw mirrored camera + landmarks.
+  g.save();
+  g.translate(w, 0); g.scale(-1, 1);
+  g.drawImage(video, 0, 0, w, h);
+  for (const lm of hands) {
+    g.fillStyle = "#ef6b4d";
+    for (const p of lm) { g.beginPath(); g.arc(p.x * w, p.y * h, 4, 0, Math.PI * 2); g.fill(); }
+  }
+  g.restore();
+
+  // Right hand (rightmost on the mirrored screen) counts; the other hand can set level.
+  let count = 0;
+  if (hands.length) {
+    const sorted = [...hands].sort((a, b) => (1 - b[0].x) - (1 - a[0].x));
+    count = countFingers(sorted[0], w, h);
+    if ($("leftVol").checked && sorted[1]) leftLevel = Math.min(1, Math.max(0, 1.15 - sorted[1][0].y * 1.2));
+  }
+  if (!$("leftVol").checked) leftLevel = 1;
+
+  // Debounce so a drifting finger doesn't flicker the harmony.
+  if (count !== candidate) { candidate = count; candidateSince = now; }
+  else if (now - candidateSince > 150) stable = candidate;
+
+  // Pitch.
+  analyser.getFloatTimeDomainData(timeBuf);
+  const hz = detectPitch(timeBuf, audioCtx.sampleRate);
+  if (hz > 0) lastMidi = 69 + 12 * Math.log2(hz / 440);
+
+  // Work out each voice's shift.
+  const root = +$("key").value, scale = SCALES[$("scale").value], mode = $("mode").value;
+  const level = +$("level").value * leftLevel;
+  const active = Math.min(stable, 5);
+  const perVoice = active ? level * 0.85 / Math.sqrt(active) : 0;
+  const msg = VOICES.map((v, i) => {
+    let semi = v.semi;
+    if (mode === "snap" && lastMidi !== null) {
+      const idx = nearestIndex(lastMidi, root, scale);
+      semi = scaleNoteAt(idx + v.steps, root, scale) - lastMidi;
+    }
+    return { semi, gain: i < active ? perVoice : 0, pan: v.pan };
+  });
+  node.port.postMessage({ voices: msg });
+
+  // Overlay.
+  const names = VOICES.slice(0, active).map((v) => v.name).join(" · ") || "harmonies off";
+  g.fillStyle = "rgba(13,11,9,.72)";
+  g.fillRect(12, 12, w - 24, 56);
+  g.fillStyle = "#ef6b4d"; g.font = "bold 34px system-ui, sans-serif"; g.fillText(String(active), 26, 52);
+  g.fillStyle = "#efe6d8"; g.font = "18px system-ui, sans-serif"; g.fillText(names, 64, 47);
+  if (lastMidi !== null && hz > 0) {
+    g.fillStyle = "rgba(13,11,9,.72)"; g.fillRect(12, h - 52, 150, 40);
+    g.fillStyle = "#efe6d8"; g.font = "18px ui-monospace, Menlo, monospace"; g.fillText("♪ " + midiName(lastMidi), 24, h - 25);
+  }
+  if (recorder && recorder.state === "recording") {
+    g.fillStyle = "#c0392b"; g.beginPath(); g.arc(w - 30, 40, 9, 0, Math.PI * 2); g.fill();
+  }
+
+  statusEl.textContent =
+    "Fingers: " + count + " (active " + active + ")\n" +
+    "Sung note: " + (hz > 0 ? midiName(lastMidi) + " (" + hz.toFixed(1) + " Hz)" : "—") + "\n" +
+    "Key: " + NOTE_NAMES[root] + " " + $("scale").value + " · audio latency ≈ " +
+    Math.round(((audioCtx.baseLatency || 0) + (audioCtx.outputLatency || 0)) * 1000) + " ms";
+
+  requestAnimationFrame(loop);
+}
+
+function toggleRecording() {
+  if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+  const mixed = new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...recDest.stream.getAudioTracks()]);
+  const types = ["video/webm;codecs=vp9,opus", "video/webm", "video/mp4"];
+  const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || "";
+  recorder = new MediaRecorder(mixed, mimeType ? { mimeType } : {});
+  chunks = [];
+  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  recorder.onstop = () => {
+    const blob = new Blob(chunks, { type: recorder.mimeType });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "hand-harmoniser-" + Date.now() + (recorder.mimeType.includes("mp4") ? ".mp4" : ".webm");
+    a.textContent = "Download recording (" + (blob.size / 1e6).toFixed(1) + " MB)";
+    $("downloads").prepend(a);
+    $("recBtn").classList.remove("on");
+    $("recBtn").textContent = "Record video";
+  };
+  recorder.start();
+  $("recBtn").classList.add("on");
+  $("recBtn").textContent = "Stop recording";
+}
+</script>
+</body>
+</html>

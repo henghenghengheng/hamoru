@@ -1,8 +1,10 @@
-# Hand Harmoniser
+# Hamoru
 
 A live vocal harmoniser you play with your hands. Sing into the mic; the
 camera counts how many fingers you hold up, and each finger adds a
 harmony voice in key.
+
+ハモる (hamoru) — Japanese for singing in harmony.
 
 ## Running it
 

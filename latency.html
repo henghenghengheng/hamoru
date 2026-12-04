@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#16120f">
-<title>Latency test — Hand Harmoniser</title>
+<title>Latency test — Hamoru</title>
 <meta name="description" content="Measure how long your voice takes to get from the mic to your headphones in this browser.">
 <style>
   :root { --bg:#16120f; --panel:#221b16; --line:#3a302a; --text:#efe6d8; --muted:#b5a894; --accent:#ef6b4d; --good:#7fc47a; --ok:#e3b84f; --bad:#ef6b4d; --dock:84px; }
@@ -74,7 +75,7 @@
 </head>
 <body>
 <header class="top">
-  <a href="./">‹ Harmoniser</a>
+  <a href="./">‹ Hamoru</a>
   <h1>Latency test</h1>
 </header>
 
@@ -316,7 +317,7 @@ function showDetails() { $("details").textContent = detailLines().join("\n"); }
 async function copyResults() {
   const s = [...latencies].sort((a, b) => a - b);
   const text = [
-    "Hand Harmoniser latency test — " + new Date().toLocaleString(),
+    "Hamoru latency test — " + new Date().toLocaleString(),
     navigator.userAgent,
     ...detailLines(),
     `Median ${median(s).toFixed(1)} ms · min ${s[0].toFixed(1)} · max ${s[s.length - 1].toFixed(1)} · ${s.length} pings, ${missed} missed`,

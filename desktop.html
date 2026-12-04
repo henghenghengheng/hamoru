@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hand Harmoniser — prototype</title>
+<title>Hamoru — desktop prototype</title>
 <style>
   :root { --bg:#16120f; --panel:#221b16; --line:#3a302a; --text:#efe6d8; --muted:#b5a894; --accent:#ef6b4d; }
   * { box-sizing: border-box; }
@@ -37,7 +38,7 @@
 </head>
 <body>
 <header>
-  <h1>Hand Harmoniser <span style="color:var(--muted); font-weight:400">— prototype</span></h1>
+  <h1>Hamoru <span style="color:var(--muted); font-weight:400">— prototype</span></h1>
   <p>Sing, then hold up fingers on your right hand to add harmony voices.</p>
 </header>
 <main>
@@ -378,7 +379,7 @@ function toggleRecording() {
     const blob = new Blob(chunks, { type: recorder.mimeType });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "hand-harmoniser-" + Date.now() + (recorder.mimeType.includes("mp4") ? ".mp4" : ".webm");
+    a.download = "hamoru-" + Date.now() + (recorder.mimeType.includes("mp4") ? ".mp4" : ".webm");
     a.textContent = "Download recording (" + (blob.size / 1e6).toFixed(1) + " MB)";
     $("downloads").prepend(a);
     $("recBtn").classList.remove("on");

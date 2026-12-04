@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#16120f">
-<title>Hand Harmoniser — iPhone prototype</title>
+<title>Hamoru — sing, and your hands add the harmony</title>
 <style>
   :root { --bg:#16120f; --panel:#221b16; --line:#3a302a; --text:#efe6d8; --muted:#b5a894; --accent:#ef6b4d; }
   * { box-sizing: border-box; }
@@ -42,7 +43,7 @@
 </head>
 <body>
 <header>
-  <h1>Hand Harmoniser <span style="color:var(--muted); font-weight:400">— prototype</span></h1>
+  <h1>Hamoru <span style="color:var(--muted); font-weight:400">— prototype</span></h1>
   <p>Prop your phone up, sing, then hold up fingers to add harmony voices.</p>
   <p><a href="latency.html" style="color:var(--accent); text-decoration:none">Latency test →</a></p>
 </header>
@@ -497,7 +498,7 @@ function toggleRecording() {
   recorder.onstop = () => {
     const type = recorder.mimeType || "video/mp4";
     const blob = new Blob(chunks, { type });
-    const name = "hand-harmoniser-" + Date.now() + (type.includes("mp4") ? ".mp4" : ".webm");
+    const name = "hamoru-" + Date.now() + (type.includes("mp4") ? ".mp4" : ".webm");
     const file = new File([blob], name, { type });
     // On iPhone, the share sheet is the way to "Save Video" to Photos or post it.
     if (navigator.canShare && navigator.canShare({ files: [file] })) {

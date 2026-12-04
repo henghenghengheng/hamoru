@@ -6,133 +6,185 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#16120f">
+<meta name="theme-color" content="#E3E3DF">
 <title>Latency test — Hamoru</title>
 <meta name="description" content="Measure how long your voice takes to get from the mic to your headphones in this browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter+Tight:wght@400;500;600;700&display=swap">
 <style>
-  :root { --bg:#16120f; --panel:#221b16; --line:#3a302a; --text:#efe6d8; --muted:#b5a894; --accent:#ef6b4d; --good:#7fc47a; --ok:#e3b84f; --bad:#ef6b4d; --dock:84px; }
-  * { box-sizing: border-box; }
+  :root {
+    --bg:#E3E3DF; --ink:#111111; --paper:#F7F7F4; --g1:#D8D8D3; --g2:#C9C9C4; --g3:#A9A9A4; --g4:#8A8A86; --g5:#55554F; --g6:#33332F; --g7:#2A2A28;
+    --accent:#FF5A1F; --accent-edge:#B8380C; --screen:#0B0B0B; --screen-text:#F2F2EE;
+    --mono:"IBM Plex Mono", ui-monospace, Menlo, monospace; --sans:"Inter Tight", -apple-system, system-ui, sans-serif;
+    --dock:96px;
+  }
+  * { box-sizing:border-box; }
   html { -webkit-text-size-adjust:100%; }
-  body { margin:0; background:var(--bg); color:var(--text); font-family: -apple-system, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans); -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
+  [hidden] { display:none !important; }
+  .mono { font-family:var(--mono); }
+  .lbl { font-family:var(--mono); font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--g5); }
 
   /* Top bar */
-  .top { position:sticky; top:0; z-index:2; background:rgba(22,18,15,.92); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
-         border-bottom:1px solid var(--line); padding: calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 16px) 10px calc(env(safe-area-inset-left) + 16px);
-         display:flex; align-items:center; gap:12px; }
-  .top a { color:var(--accent); text-decoration:none; font-size:16px; padding:8px 0; min-height:44px; display:flex; align-items:center; }
-  .top h1 { margin:0; font-size:17px; font-weight:600; flex:1; text-align:right; }
+  .top { position:sticky; top:0; z-index:2; background:rgba(227,227,223,.92); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
+         padding: calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 16px) 10px calc(env(safe-area-inset-left) + 16px);
+         display:flex; align-items:center; justify-content:space-between; gap:12px; font-family:var(--mono); font-size:11px; letter-spacing:.08em; text-transform:uppercase; }
+  .back { color:var(--ink); text-decoration:none; background:var(--paper); border-radius:5px; padding:0 10px 0 6px; min-height:36px; display:flex; align-items:center; gap:8px;
+          box-shadow:0 1px 0 var(--g3), 0 3px 6px rgba(0,0,0,.12); }
+  .back img { width:24px; height:24px; display:block; }
+  .top h1 { margin:0; font-size:11px; font-weight:600; display:flex; align-items:center; gap:8px; }
+  .led { width:8px; height:8px; border-radius:50%; background:var(--g3); transition:background .2s, box-shadow .2s; }
+  .led.on { background:var(--accent); box-shadow:0 0 6px var(--accent); }
 
-  /* One column, phone-width; centred on bigger screens. Bottom padding clears the dock. */
-  main { max-width:520px; margin:0 auto; display:flex; flex-direction:column; gap:12px;
-         padding: 12px calc(env(safe-area-inset-right) + 12px) calc(var(--dock) + env(safe-area-inset-bottom) + 16px) calc(env(safe-area-inset-left) + 12px); }
-  .card { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:16px; display:flex; flex-direction:column; gap:12px; }
+  main { max-width:520px; margin:0 auto; display:flex; flex-direction:column; gap:14px;
+         padding: 8px calc(env(safe-area-inset-right) + 16px) calc(var(--dock) + env(safe-area-inset-bottom) + 20px) calc(env(safe-area-inset-left) + 16px); }
 
-  /* Result */
-  .result { align-items:center; text-align:center; padding:22px 16px; }
-  .big { font-size:64px; font-weight:700; letter-spacing:-.02em; line-height:1; font-variant-numeric: tabular-nums; }
-  .big small { font-size:22px; font-weight:500; color:var(--muted); margin-left:4px; }
-  .sub { color:var(--muted); font-size:15px; margin:0; }
-  .verdict { font-size:15px; line-height:1.45; margin:0; }
-  .progress { width:100%; height:6px; background:#0d0b09; border-radius:3px; overflow:hidden; }
+  /* Black readout screen */
+  .screen { background:var(--screen); color:var(--screen-text); border-radius:10px; box-shadow:inset 0 3px 10px rgba(0,0,0,.9), 0 1px 0 rgba(255,255,255,.8);
+            padding:14px 16px; display:flex; flex-direction:column; gap:10px; font-family:var(--mono); }
+  .screen .row { display:flex; justify-content:space-between; font-size:10px; letter-spacing:.1em; color:var(--g3); text-transform:uppercase; }
+  .big { display:flex; align-items:baseline; gap:8px; font-variant-numeric:tabular-nums; }
+  .big b { font-size:96px; font-weight:500; line-height:.95; letter-spacing:-.03em; }
+  .big b.dim { color:var(--g6); }
+  .big small { font-size:18px; color:var(--g3); }
+  .pings { display:flex; align-items:flex-end; gap:4px; height:56px; }
+  .pings i { flex:1; height:12%; background:var(--g7); border-radius:2px; transition:height .2s; }
+  .pings i.ok { background:var(--screen-text); }
+  .pings i.miss { background:var(--accent); }
+  .screen .foot { display:flex; justify-content:space-between; font-size:11px; color:var(--g3); }
+  .progress { height:3px; background:var(--g7); border-radius:2px; overflow:hidden; }
   .progress > div { height:100%; width:0; background:var(--accent); transition:width .2s; }
-  .chips { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; font-family: ui-monospace, Menlo, monospace; font-size:12px; }
-  .chips span { background:#0d0b09; border:1px solid var(--line); border-radius:6px; padding:3px 6px; }
-  .chips span.miss { color:var(--muted); }
 
-  /* Controls */
-  .label { font-size:13px; color:var(--muted); display:flex; justify-content:space-between; }
-  .meter { height:14px; background:#0d0b09; border-radius:7px; overflow:hidden; }
-  .meter > div { height:100%; width:0; background:var(--good); transition:width 50ms linear; }
-  input[type=range] { width:100%; height:44px; accent-color:var(--accent); margin:0; }
-  .note { color:var(--muted); font-size:15px; line-height:1.55; margin:0; }
-  .note li { margin-bottom:6px; }
-  .note ul { padding-left:18px; margin-top:6px; }
-  .note ol { padding-left:20px; margin:0; }
-  .warn { background:#3a2418; border:1px solid #6b3a22; color:#f3d2bf; padding:12px 14px; border-radius:12px; font-size:14px; line-height:1.5; }
-  .status { font-family: ui-monospace, Menlo, monospace; font-size:12px; color:var(--muted); line-height:1.7; white-space:pre-line; word-break:break-word; }
+  /* Scale ruler */
+  .ruler { display:flex; height:14px; border-radius:3px; position:relative; box-shadow:inset 0 1px 3px rgba(0,0,0,.3); }
+  .ruler span:nth-child(1) { flex:12; background:var(--paper); border-radius:3px 0 0 3px; }
+  .ruler span:nth-child(2) { flex:13; background:var(--g5); }
+  .ruler span:nth-child(3) { flex:15; background:var(--accent); border-radius:0 3px 3px 0; }
+  .marker { position:absolute; top:-4px; width:3px; height:22px; margin-left:-1.5px; background:var(--ink); box-shadow:0 2px 4px rgba(0,0,0,.4); transition:left .3s; }
+  .ticks { position:relative; height:14px; font-family:var(--mono); font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:var(--g5); margin-top:6px; }
+  .ticks span { position:absolute; top:0; transform:translateX(-50%); white-space:nowrap; }
+  .ticks span:first-child { transform:none; }
+  .ticks span:last-child { transform:translateX(-100%); }
+  .verdict { font-size:15px; line-height:1.4; margin:8px 0 0; min-height:1.4em; }
 
-  details.card { gap:0; padding:0; }
-  details summary { list-style:none; cursor:pointer; padding:16px; min-height:52px; font-size:16px; font-weight:600; display:flex; justify-content:space-between; align-items:center; }
+  /* Segmented mic meter */
+  .meter { display:grid; grid-template-columns:repeat(20, minmax(0,1fr)); gap:3px; margin-top:6px; }
+  .meter i { height:16px; border-radius:2px; background:var(--g2); box-shadow:inset 0 -2px 0 rgba(0,0,0,.2); }
+  .meter i.on { background:var(--ink); }
+  .meter i.hot { background:var(--accent); }
+  .between { display:flex; justify-content:space-between; gap:8px; }
+
+  /* Fader for monitor level */
+  input[type=range] { -webkit-appearance:none; appearance:none; width:100%; height:44px; background:transparent; margin:0; }
+  input[type=range]::-webkit-slider-runnable-track { height:6px; border-radius:3px; background:var(--g2); box-shadow:inset 0 1px 2px rgba(0,0,0,.3); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:28px; height:28px; margin-top:-11px; border-radius:6px; background:var(--ink);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.15), 0 2px 0 #000, 0 4px 8px rgba(0,0,0,.25); }
+  input[type=range]::-moz-range-track { height:6px; border-radius:3px; background:var(--g2); }
+  input[type=range]::-moz-range-thumb { width:28px; height:28px; border:0; border-radius:6px; background:var(--ink); }
+
+  .note { font-size:14px; line-height:1.5; color:var(--g6); margin:0; }
+  .status { font-family:var(--mono); font-size:12px; line-height:1.6; color:var(--g6); margin:0; }
+  .warn { border-left:4px solid var(--accent); background:var(--paper); border-radius:6px; padding:10px 12px; font-size:13px; line-height:1.5;
+          box-shadow:0 1px 0 var(--g3); }
+  .warn b { font-family:var(--mono); font-size:11px; letter-spacing:.08em; text-transform:uppercase; display:block; margin-bottom:2px; }
+
+  details { border:1px dashed var(--g4); border-radius:6px; }
+  details summary { list-style:none; cursor:pointer; padding:0 12px; min-height:46px; display:flex; justify-content:space-between; align-items:center;
+                    font-family:var(--mono); font-size:11px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; }
   details summary::-webkit-details-marker { display:none; }
-  details summary::after { content:"＋"; color:var(--muted); font-weight:400; }
-  details[open] summary::after { content:"－"; }
-  details > .body { padding:0 16px 16px; display:flex; flex-direction:column; gap:12px; }
+  details summary::after { content:"+"; font-weight:400; font-size:16px; }
+  details[open] summary::after { content:"–"; }
+  details > .body { padding:0 12px 12px; display:flex; flex-direction:column; gap:10px; }
+  details ol { margin:0; padding-left:18px; font-family:var(--mono); font-size:11px; line-height:1.6; color:var(--g6); display:flex; flex-direction:column; gap:6px; }
+  details ul { padding-left:16px; margin:4px 0 0; }
+  .details-text { font-family:var(--mono); font-size:11px; line-height:1.7; color:var(--g6); white-space:pre-line; word-break:break-word; }
 
-  button { font: inherit; font-size:17px; font-weight:600; border:0; border-radius:14px; min-height:56px; padding:0 18px; cursor:pointer; color:var(--text); }
+  /* Keys */
+  button { font-family:var(--mono); font-size:13px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; border:0; border-radius:6px;
+           min-height:56px; padding:0 14px; cursor:pointer; color:var(--ink); transition:transform .05s, box-shadow .05s; }
   button:disabled { opacity:.45; cursor:not-allowed; }
-  .ghost { background:transparent; border:1px solid #5a4d43; }
+  .key { background:var(--paper); box-shadow:inset 0 1px 0 #FFFFFF, 0 2px 0 var(--g3), 0 6px 12px rgba(0,0,0,.18); }
+  .key:active:not(:disabled) { transform:translateY(2px); box-shadow:inset 0 1px 0 #FFFFFF, 0 0 0 var(--g3), 0 2px 4px rgba(0,0,0,.18); }
+  .key[aria-pressed="true"] { background:var(--ink); color:var(--screen-text); box-shadow:inset 0 -4px 0 var(--accent), 0 2px 0 #000, 0 6px 12px rgba(0,0,0,.25); }
+  .key.idle[aria-pressed="true"] { background:var(--g1); color:var(--g5); box-shadow:inset 0 2px 4px rgba(0,0,0,.15); }
+  .orange { background:var(--accent); box-shadow:inset 0 1px 0 rgba(255,255,255,.4), 0 3px 0 var(--accent-edge), 0 8px 16px rgba(0,0,0,.25); }
+  .orange:active:not(:disabled) { transform:translateY(2px); box-shadow:inset 0 1px 0 rgba(255,255,255,.4), 0 1px 0 var(--accent-edge), 0 3px 6px rgba(0,0,0,.25); }
 
-  /* Bottom dock: the main actions live within thumb reach. */
-  .dock { position:fixed; left:0; right:0; bottom:0; z-index:2; background:rgba(22,18,15,.94); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
-          border-top:1px solid var(--line); padding: 12px calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 12px) calc(env(safe-area-inset-left) + 12px); }
-  .dock .inner { max-width:520px; margin:0 auto; display:flex; gap:10px; }
-  .dock button { flex:1; }
-  .primary { background:var(--accent); color:#16120f; }
-  .secondary { background:#3a302a; }
-  .dock button[aria-pressed="true"] { background:var(--text); color:#16120f; }
-  [hidden] { display:none !important; }
+  /* Bottom dock: the main actions within thumb reach. */
+  .dock { position:fixed; left:0; right:0; bottom:0; z-index:2; background:rgba(227,227,223,.94); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
+          padding: 12px calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 14px) calc(env(safe-area-inset-left) + 16px); }
+  .dock .inner { max-width:488px; margin:0 auto; display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:6px; }
+  #startBtn { grid-column:1 / -1; min-height:60px; font-size:14px; }
 </style>
 </head>
 <body>
 <header class="top">
-  <a href="./">‹ Hamoru</a>
-  <h1>Latency test</h1>
+  <a class="back" href="./" aria-label="Back to Hamoru"><img src="icon.svg" alt="">‹ Hamoru</a>
+  <h1>Latency test <span class="led" id="led" aria-hidden="true"></span></h1>
 </header>
 
 <main>
-  <section class="card result" aria-live="polite">
-    <div class="big" id="median">–<small>ms</small></div>
-    <p class="sub" id="range">Mic → browser → headphones</p>
+  <section class="screen" aria-live="polite">
+    <div class="row"><span>Median · mic → ear</span><span id="count"></span></div>
+    <div class="big" id="median"><b class="dim">--.-</b><small>MS</small></div>
     <div class="progress" id="progress" hidden><div id="progressBar"></div></div>
-    <p class="verdict" id="verdict"></p>
-    <div class="chips" id="chips" aria-label="Individual measurements"></div>
+    <div class="pings" id="chips" role="img" aria-label="No measurements yet"></div>
+    <div class="foot" id="range"><span>Mic → browser → headphones</span></div>
   </section>
 
-  <section class="card">
-    <div class="label"><span>Mic level</span><span id="engineTag"></span></div>
-    <div class="meter"><div id="levelBar"></div></div>
+  <section>
+    <div class="ruler" aria-hidden="true"><span></span><span></span><span></span><div class="marker" id="marker" hidden></div></div>
+    <div class="ticks" aria-hidden="true"><span style="left:0">0</span><span style="left:30%">12</span><span style="left:62.5%">25</span><span style="left:100%">40 ms</span></div>
+    <p class="verdict" id="verdict"></p>
+  </section>
+
+  <section>
+    <div class="between lbl"><span>Mic in</span><span id="engineTag">Not started</span></div>
+    <div class="meter" id="levelBar" aria-hidden="true"></div>
     <div id="gainRow" hidden>
-      <div class="label"><span>Your voice in headphones</span></div>
+      <div class="lbl" style="margin-top:14px">Your voice in headphones</div>
       <input id="gain" type="range" min="0" max="1.5" step="0.01" value="0.8" aria-label="Your voice in headphones">
       <p class="note">Sing and listen. This is your voice with nothing added except the delay: the harmoniser starts from here.</p>
     </div>
-    <p class="note" id="status">Plug in wired headphones, then tap Start.</p>
+    <p class="status" id="status" style="margin-top:10px">Plug in wired headphones, then press Start.</p>
   </section>
 
-  <div class="warn"><strong>Wired headphones only.</strong> In Monitor the speaker will feed back into the mic, and Bluetooth adds far too much delay. Turn off Silent mode if you hear nothing.</div>
+  <div class="warn"><b>Wired headphones only</b>In Monitor the speaker will feed back into the mic, and Bluetooth adds far too much delay. Turn off Silent mode if you hear nothing.</div>
 
-  <details class="card" id="howTo" open>
+  <details id="howTo" open>
     <summary>How to run the test</summary>
-    <div class="body note">
+    <div class="body">
       <ol>
-        <li>Plug in wired headphones and tap <b>Start</b>.</li>
+        <li>Wired headphones in. Press Start.</li>
         <li>Make a loopback, so the headphones play into the mic:
           <ul>
-            <li><b>EarPods / headset with a mic:</b> hold one earbud right against the little mic on the cable.</li>
-            <li><b>Headphones without a mic:</b> hold an earbud against the phone's bottom mic.</li>
-            <li><b>Audio interface:</b> patch its output into its input.</li>
+            <li>EarPods / headset with a mic: hold one earbud right against the little mic on the cable.</li>
+            <li>Headphones without a mic: hold an earbud against the phone's bottom mic.</li>
+            <li>Audio interface: patch its output into its input.</li>
           </ul>
         </li>
-        <li>Turn the volume up, tap <b>Run test</b> and keep still for about 10 seconds (20 pings).</li>
+        <li>Volume up. Press Test and keep still for about 10 seconds (20 pings).</li>
       </ol>
-      <p class="note">Rough guide: under 12 ms feels close to instant; 12–25 ms is noticeable but usually workable; over 25 ms most singers find distracting.</p>
+      <p class="note">Under 12 ms feels close to instant; 12–25 ms is noticeable but usually workable; over 25 ms most singers find distracting.</p>
     </div>
   </details>
 
-  <details class="card">
+  <details>
     <summary>Device details</summary>
     <div class="body">
-      <div class="status" id="details">Not started.</div>
-      <button id="copyBtn" class="ghost" type="button" disabled>Copy results</button>
+      <div class="details-text" id="details">Not started.</div>
+      <button id="copyBtn" class="key" type="button" disabled>Copy log</button>
     </div>
   </details>
 </main>
 
 <nav class="dock" aria-label="Actions">
   <div class="inner">
-    <button id="startBtn" class="primary" type="button">Start</button>
-    <button id="monitorBtn" class="secondary" type="button" aria-pressed="false" hidden>Monitor</button>
-    <button id="testBtn" class="primary" type="button" aria-pressed="false" hidden>Run test</button>
+    <button id="startBtn" class="orange" type="button">● Start</button>
+    <button id="offBtn" class="key idle" type="button" aria-pressed="true" hidden>Off</button>
+    <button id="monitorBtn" class="key" type="button" aria-pressed="false" hidden>Mon</button>
+    <button id="testBtn" class="key" type="button" aria-pressed="false" hidden>Test</button>
   </div>
 </nav>
 
@@ -140,12 +192,18 @@
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const PINGS = 20;
+const PINGS = 20, SEGMENTS = 20;
 
 let ctx = null, engine = null, stream = null, mode = "off";
-let latencies = [], missed = 0, blockSize = 0, level = 0;
+let latencies = [], missed = 0, order = [], blockSize = 0, level = 0;
+
+// Build the ping slots and the meter segments once.
+$("chips").innerHTML = "<i></i>".repeat(PINGS);
+$("levelBar").innerHTML = "<i></i>".repeat(SEGMENTS);
+const pingEls = [...$("chips").children], segEls = [...$("levelBar").children];
 
 $("startBtn").addEventListener("click", start);
+$("offBtn").addEventListener("click", () => setMode("off"));
 $("monitorBtn").addEventListener("click", () => setMode(mode === "monitor" ? "off" : "monitor"));
 $("testBtn").addEventListener("click", () => setMode(mode === "test" ? "off" : "test"));
 $("gain").addEventListener("input", () => engine && engine.send({ gain: +$("gain").value }));
@@ -196,9 +254,9 @@ async function start() {
       }
     });
     $("startBtn").hidden = true;
-    $("monitorBtn").hidden = $("testBtn").hidden = false;
-    $("engineTag").textContent = engine.kind + " · " + (ctx.sampleRate / 1000) + " kHz";
-    setStatus("Ready. Make a loopback, then tap Run test, or tap Monitor to hear yourself.");
+    $("offBtn").hidden = $("monitorBtn").hidden = $("testBtn").hidden = false;
+    $("engineTag").textContent = engine.kind + " · " + Math.round(ctx.sampleRate / 1000) + "k";
+    setStatus("Ready. Make a loopback, then press Test, or Mon to hear yourself.");
     showDetails();
     setInterval(showDetails, 1000);
   } catch (err) {
@@ -234,12 +292,13 @@ function onEngineMessage(m) {
   if (m.type === "level") {
     blockSize = m.block;
     level = Math.max(m.peak, level * 0.8);
-    $("levelBar").style.width = Math.min(100, Math.sqrt(level) * 100) + "%";
+    const lit = Math.round(Math.min(1, Math.sqrt(level)) * SEGMENTS);
+    segEls.forEach((el, i) => { el.className = i >= lit ? "" : i >= SEGMENTS * 0.8 ? "hot" : "on"; });
     return;
   }
   if (mode !== "test") return;
-  if (m.type === "latency") latencies.push((m.frames / ctx.sampleRate) * 1000);
-  else if (m.type === "missed") missed++;
+  if (m.type === "latency") { const v = (m.frames / ctx.sampleRate) * 1000; latencies.push(v); order.push(v); }
+  else if (m.type === "missed") { missed++; order.push(null); }
   renderResults();
   if (latencies.length + missed >= PINGS) {
     setMode("off");
@@ -251,14 +310,14 @@ function setMode(next) {
   if (!engine) return;
   mode = next;
   if (next === "test") {
-    latencies = []; missed = 0;
+    latencies = []; missed = 0; order = [];
     $("howTo").open = false;
   }
   engine.send({ mode: next, reset: next === "test" });
+  $("offBtn").setAttribute("aria-pressed", String(next === "off"));
   $("monitorBtn").setAttribute("aria-pressed", String(next === "monitor"));
   $("testBtn").setAttribute("aria-pressed", String(next === "test"));
-  $("monitorBtn").textContent = next === "monitor" ? "Stop monitor" : "Monitor";
-  $("testBtn").textContent = next === "test" ? "Stop test" : "Run test";
+  $("led").classList.toggle("on", next !== "off");
   $("gainRow").hidden = next !== "monitor";
   setStatus(next === "test" ? "Listening for pings… keep still."
     : next === "monitor" ? "Monitoring: you should hear yourself."
@@ -271,33 +330,44 @@ function median(sorted) {
   return n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
 }
 
+function renderPings() {
+  const top = Math.max(10, ...latencies) * 1.15;
+  pingEls.forEach((el, i) => {
+    const v = order[i];
+    if (i >= order.length) { el.className = ""; el.style.height = "12%"; }
+    else if (v === null) { el.className = "miss"; el.style.height = "12%"; }
+    else { el.className = "ok"; el.style.height = Math.max(15, 100 * v / top) + "%"; }
+  });
+  $("chips").setAttribute("aria-label", latencies.length
+    ? "Measurements in ms: " + latencies.map((v) => v.toFixed(1)).join(", ") + (missed ? "; " + missed + " missed" : "")
+    : "No measurements yet");
+}
+
 function renderResults() {
   const done = latencies.length + missed;
   $("progress").hidden = mode !== "test";
   $("progressBar").style.width = (100 * done / PINGS) + "%";
-  $("chips").innerHTML = latencies.map((v) => `<span>${v.toFixed(1)}</span>`).join("") +
-    (missed ? `<span class="miss">${missed} missed</span>` : "");
+  $("count").textContent = done || mode === "test" ? done + "/" + PINGS : "";
   $("copyBtn").disabled = latencies.length === 0;
+  renderPings();
 
   if (!latencies.length) {
-    $("median").innerHTML = "–<small>ms</small>";
-    $("range").textContent = mode === "test" ? `Listening… ${done}/${PINGS}` : "Mic → browser → headphones";
-    $("verdict").style.color = "var(--muted)";
+    $("median").innerHTML = "<b class="dim">--.-</b><small>MS</small>";
+    $("range").innerHTML = "<span>" + (mode === "test" ? "Listening…" : "Mic → browser → headphones") + "</span>";
+    $("marker").hidden = true;
     $("verdict").textContent = mode !== "test" && missed
       ? "Nothing came back. Turn the volume up and hold the earbud closer to the mic." : "";
     return;
   }
   const s = [...latencies].sort((a, b) => a - b);
   const med = median(s);
-  $("median").innerHTML = `${med.toFixed(1)}<small>ms</small>`;
-  $("range").textContent = `median · ${s[0].toFixed(1)}–${s[s.length - 1].toFixed(1)} ms` +
-    (missed ? ` · ${missed} missed` : "") + (mode === "test" ? ` · ${done}/${PINGS}` : "");
-  let colour, text;
-  if (med < 12) { colour = "var(--good)"; text = "Feels close to instant. Good enough to sing with."; }
-  else if (med < 25) { colour = "var(--ok)"; text = "Noticeable to most singers, but usually workable."; }
-  else { colour = "var(--bad)"; text = "Most singers find this distracting. Try another browser or an audio interface."; }
-  $("verdict").style.color = colour;
-  $("verdict").textContent = text;
+  $("median").innerHTML = `<b>${med.toFixed(1)}</b><small>MS</small>`;
+  $("range").innerHTML = `<span>MIN ${s[0].toFixed(1)}</span><span>MAX ${s[s.length - 1].toFixed(1)}</span><span>MISS ${missed}</span>`;
+  $("marker").hidden = false;
+  $("marker").style.left = Math.min(100, 100 * med / 40) + "%";
+  $("verdict").textContent = med < 12 ? "Feels close to instant. Good enough to sing with."
+    : med < 25 ? "Noticeable to most singers, but usually workable."
+    : "Most singers find this distracting. Try another browser or an audio interface.";
 }
 
 function detailLines() {
@@ -329,7 +399,7 @@ async function copyResults() {
   } catch (e) {
     prompt("Copy these results:", text);
   }
-  setTimeout(() => ($("copyBtn").textContent = "Copy results"), 1500);
+  setTimeout(() => ($("copyBtn").textContent = "Copy log"), 1500);
 }
 
 function setStatus(t) { $("status").textContent = t; }

@@ -116,12 +116,18 @@
           padding: 12px calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 14px) calc(env(safe-area-inset-left) + 16px); }
   .dock .inner { max-width:488px; margin:0 auto; display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:6px; }
   #startBtn { grid-column:1 / -1; min-height:60px; font-size:14px; }
+  .help-link { color:var(--ink); text-decoration:none; background:var(--paper); border-radius:5px; width:34px; min-height:34px; display:grid; place-items:center;
+               font-size:14px; font-weight:600; box-shadow:0 1px 0 var(--g3), 0 3px 6px rgba(0,0,0,.12); }
+  .top .right { display:flex; align-items:center; gap:12px; }
 </style>
 </head>
 <body>
 <header class="top">
   <a class="back" href="./" aria-label="Back to Hamoru"><img src="icon.svg" alt="">‹ Hamoru</a>
-  <h1>Latency test <span class="led" id="led" aria-hidden="true"></span></h1>
+  <div class="right">
+    <h1>Latency test <span class="led" id="led" aria-hidden="true"></span></h1>
+    <a class="help-link" href="./#help-latency" aria-label="Help">?</a>
+  </div>
 </header>
 
 <main>

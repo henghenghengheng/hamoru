@@ -2,12 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="hui-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="hui-touch-icon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Huí">
 <meta name="theme-color" content="#E3E3DF">
-<title>Loop — Hamoru ハモる</title>
+<title>Huí 回 — loop machine</title>
 <meta name="description" content="A four-bank loop machine for your phone: record, overdub, mute and stack loops in time.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -34,6 +35,9 @@
   .back { color:var(--ink); text-decoration:none; background:var(--paper); border-radius:5px; padding:0 10px 0 6px; min-height:36px; display:flex; align-items:center; gap:8px;
           box-shadow:0 1px 0 var(--g3), 0 3px 6px rgba(0,0,0,.12); }
   .back img { width:24px; height:24px; display:block; }
+  .brand { display:flex; align-items:center; gap:10px; font-size:13px; font-weight:600; letter-spacing:.1em; }
+  .brand img { width:32px; height:32px; display:block; border-radius:7px; box-shadow:0 1px 0 var(--g3), 0 3px 6px rgba(0,0,0,.12); }
+  .brand .zh { font-family:var(--sans); font-size:16px; letter-spacing:0; }
   .top .right { display:flex; align-items:center; gap:12px; }
   .top h1 { margin:0; font-size:11px; font-weight:600; display:flex; align-items:center; gap:8px; }
   .led { width:8px; height:8px; border-radius:50%; background:var(--g3); }
@@ -157,9 +161,9 @@
 </head>
 <body>
 <header class="top">
-  <a class="back" href="./" aria-label="Back to Hamoru"><img src="icon.svg" alt="">‹ Hamoru</a>
+  <div class="brand"><img src="hui-icon.svg" alt="">Huí <span class="zh">回</span></div>
   <div class="right">
-    <h1>Loop <span class="led" id="led" aria-hidden="true"></span></h1>
+    <h1>Loop machine <span class="led" id="led" aria-hidden="true"></span></h1>
     <button id="helpBtn" class="key-sm" type="button" aria-label="Help" aria-haspopup="dialog">?</button>
   </div>
 </header>

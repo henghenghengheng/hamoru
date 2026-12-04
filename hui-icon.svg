@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Huí 回: "come back round". The character is a box inside a box, so it
+       already looks like a loop; the inner box is the loop that's playing. -->
+  <rect width="64" height="64" rx="14" fill="#E3E3DF"/>
+  <rect x="13" y="13" width="38" height="38" rx="6" fill="none" stroke="#111111" stroke-width="6.5"/>
+  <rect x="25" y="25" width="14" height="14" rx="2.5" fill="#FF5A1F"/>
+</svg>

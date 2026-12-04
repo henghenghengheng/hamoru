@@ -306,6 +306,10 @@ function onEngineMessage(m) {
   if (latencies.length + missed >= PINGS) {
     setMode("off");
     if (navigator.vibrate) navigator.vibrate(30);
+    // The loop machine uses this to line recordings up with the beat.
+    if (latencies.length >= 5) {
+      try { localStorage.setItem("hamoru.latencyMs", median([...latencies].sort((a, b) => a - b)).toFixed(1)); } catch (e) {}
+    }
   }
 }
 

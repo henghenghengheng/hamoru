@@ -23,6 +23,10 @@ wireless earbuds work too, with more delay. The phone's speaker feeds back into 
   headphones, times how long they take to come back into the mic, and
   reports the median in milliseconds. A Monitor mode lets you hear your
   own voice with that delay and nothing else.
+- `loop.html`: a four-bank loop machine (A–D), modelled on KORG's loopers.
+  All banks share one tempo-locked loop length, with a count-in, a click,
+  overdub, undo and clear. Recordings are shifted by the latency the test
+  measured, so they land on the beat.
 - `desktop.html`: an earlier version for desktop Chrome.
 
 ## Fingers
@@ -38,6 +42,6 @@ wireless earbuds work too, with more delay. The phone's speaker feeds back into 
 
 ## Tests
 
-The latency detector's logic has tests that run in Node:
+The latency detector and the loop engine have tests that run in Node:
 
-    node --test tests/latency-meter.test.js
+    node --test tests/latency-meter.test.js tests/loop-core.test.js

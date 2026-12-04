@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#E3E3DF">
+<title>Loop — Hamoru ハモる</title>
+<meta name="description" content="A four-bank loop machine for your phone: record, overdub, mute and stack loops in time.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter+Tight:wght@400;500;600;700&display=swap">
+<style>
+  :root {
+    --bg:#E3E3DF; --ink:#111111; --paper:#F7F7F4; --g1:#D8D8D3; --g2:#C9C9C4; --g3:#A9A9A4; --g4:#8A8A86; --g5:#55554F; --g6:#33332F; --g7:#2A2A28;
+    --accent:#FF5A1F; --accent-edge:#B8380C; --screen:#0B0B0B; --screen-text:#F2F2EE;
+    --mono:"IBM Plex Mono", ui-monospace, Menlo, monospace; --sans:"Inter Tight", -apple-system, system-ui, sans-serif;
+    --dock:96px;
+  }
+  * { box-sizing:border-box; }
+  html { -webkit-text-size-adjust:100%; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans); -webkit-tap-highlight-color:transparent; touch-action:manipulation;
+         -webkit-user-select:none; user-select:none; }
+  [hidden] { display:none !important; }
+  .lbl { font-family:var(--mono); font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--g5); }
+  .sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
+
+  /* Top bar */
+  .top { position:sticky; top:0; z-index:3; background:rgba(227,227,223,.92); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
+         padding: calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 16px) 10px calc(env(safe-area-inset-left) + 16px);
+         display:flex; align-items:center; justify-content:space-between; gap:10px; font-family:var(--mono); font-size:11px; letter-spacing:.08em; text-transform:uppercase; }
+  .back { color:var(--ink); text-decoration:none; background:var(--paper); border-radius:5px; padding:0 10px 0 6px; min-height:36px; display:flex; align-items:center; gap:8px;
+          box-shadow:0 1px 0 var(--g3), 0 3px 6px rgba(0,0,0,.12); }
+  .back img { width:24px; height:24px; display:block; }
+  .top .right { display:flex; align-items:center; gap:12px; }
+  .top h1 { margin:0; font-size:11px; font-weight:600; display:flex; align-items:center; gap:8px; }
+  .led { width:8px; height:8px; border-radius:50%; background:var(--g3); }
+  .led.on { background:var(--accent); box-shadow:0 0 6px var(--accent); }
+
+  main { max-width:520px; margin:0 auto; display:flex; flex-direction:column; gap:12px;
+         padding: 6px calc(env(safe-area-inset-right) + 16px) calc(var(--dock) + env(safe-area-inset-bottom) + 20px) calc(env(safe-area-inset-left) + 16px); }
+
+  /* Screen */
+  .screen { background:var(--screen); color:var(--screen-text); border-radius:10px; box-shadow:inset 0 3px 10px rgba(0,0,0,.9), 0 1px 0 rgba(255,255,255,.8); }
+  .readout { padding:12px 14px; display:flex; flex-direction:column; gap:8px; font-family:var(--mono); }
+  .readout .row { display:flex; justify-content:space-between; font-size:10px; letter-spacing:.1em; color:var(--g3); text-transform:uppercase; }
+  .readout .row a { color:var(--g3); }
+  .bigrow { display:flex; align-items:baseline; justify-content:space-between; font-variant-numeric:tabular-nums; }
+  .pos { font-size:64px; font-weight:500; line-height:.95; letter-spacing:-.03em; }
+  .bpm { font-size:22px; } .bpm small { font-size:12px; color:var(--g3); margin-left:4px; }
+  .beats { display:grid; gap:3px; }
+  .beats i { height:10px; border-radius:2px; background:var(--g7); }
+  .beats i.bar { background:#3A3A37; }
+  .beats i.now { background:var(--screen-text); }
+  .beats i.now.bar { background:var(--accent); }
+  .beats.count i.now { background:var(--accent); }
+  .hint { font-size:16px; line-height:1.4; margin:0; min-height:2.8em; }
+
+  /* Banks */
+  .banks { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .bank { position:relative; height:112px; border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; justify-content:space-between; text-align:left;
+          font-family:var(--mono); text-transform:uppercase; letter-spacing:.08em; min-height:0; border:1px dashed var(--g3);
+          background:var(--g1); color:var(--g4); box-shadow:inset 0 2px 4px rgba(0,0,0,.12); }
+  .bank b { font-size:34px; font-weight:600; line-height:1; letter-spacing:0; }
+  .bank .st { font-size:11px; font-weight:600; }
+  .bank .lv { position:absolute; right:12px; top:12px; bottom:12px; width:5px; border-radius:3px; background:rgba(0,0,0,.12); overflow:hidden; }
+  .bank .lv i { position:absolute; left:0; right:0; bottom:0; height:0; background:var(--accent); }
+  .bank .prog { position:absolute; left:0; bottom:0; height:4px; width:0; background:var(--ink); border-radius:0 0 0 8px; }
+  .bank.play { background:var(--paper); color:var(--ink); border:1px solid transparent; box-shadow:inset 0 1px 0 #FFF, 0 3px 0 var(--g3), 0 8px 14px rgba(0,0,0,.18); }
+  .bank.mute { background:var(--g2); color:var(--g5); border:1px solid transparent; box-shadow:inset 0 2px 5px rgba(0,0,0,.2); }
+  .bank.armed { background:var(--g1); color:var(--ink); border:2px solid var(--accent); animation:blink .5s steps(2) infinite; }
+  .bank.rec { background:var(--accent); color:var(--ink); border:1px solid transparent; box-shadow:inset 0 1px 0 rgba(255,255,255,.4), 0 3px 0 var(--accent-edge), 0 8px 14px rgba(0,0,0,.25); }
+  .bank.dub { background:var(--ink); color:var(--screen-text); border:1px solid transparent; box-shadow:inset 0 -5px 0 var(--accent), 0 3px 0 #000, 0 8px 14px rgba(0,0,0,.25); }
+  .bank.dub .prog, .bank.rec .prog { background:var(--screen-text); }
+  .bank.rec .prog { background:var(--ink); }
+  .bank.target { outline:3px solid var(--accent); outline-offset:2px; }
+  .bank:active { transform:translateY(2px); }
+  @keyframes blink { 50% { border-color:transparent; } }
+
+  /* Function keys */
+  .fkeys { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:6px; }
+  button { font-family:var(--mono); font-size:13px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; border:0; border-radius:6px;
+           min-height:52px; padding:0 12px; cursor:pointer; color:var(--ink); transition:transform .05s, box-shadow .05s; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  .key { background:var(--paper); box-shadow:inset 0 1px 0 #FFFFFF, 0 2px 0 var(--g3), 0 6px 12px rgba(0,0,0,.18); }
+  .key:active:not(:disabled) { transform:translateY(2px); box-shadow:inset 0 1px 0 #FFFFFF, 0 0 0 var(--g3), 0 2px 4px rgba(0,0,0,.18); }
+  .key[aria-pressed="true"] { background:var(--ink); color:var(--screen-text); box-shadow:inset 0 -4px 0 var(--accent), 0 2px 0 #000, 0 6px 12px rgba(0,0,0,.25); }
+  .orange { background:var(--accent); box-shadow:inset 0 1px 0 rgba(255,255,255,.4), 0 3px 0 var(--accent-edge), 0 8px 16px rgba(0,0,0,.25); }
+  .orange:active:not(:disabled) { transform:translateY(2px); box-shadow:inset 0 1px 0 rgba(255,255,255,.4), 0 1px 0 var(--accent-edge), 0 3px 6px rgba(0,0,0,.25); }
+  .black { background:var(--ink); color:var(--screen-text); box-shadow:inset 0 1px 0 rgba(255,255,255,.15), 0 3px 0 #000, 0 8px 16px rgba(0,0,0,.25); }
+  .black:active:not(:disabled) { transform:translateY(2px); box-shadow:inset 0 1px 0 rgba(255,255,255,.15), 0 1px 0 #000, 0 3px 6px rgba(0,0,0,.25); }
+
+  /* Tempo displays: native pickers sit invisibly on top */
+  .displays { display:grid; grid-template-columns:1.2fr 1fr 1fr 1fr; gap:6px; }
+  .disp { position:relative; padding:8px 10px; display:flex; flex-direction:column; gap:4px; min-height:56px; cursor:pointer; }
+  .disp .lbl { color:var(--g3); }
+  .disp b { font-family:var(--mono); font-size:19px; font-weight:500; line-height:1; }
+  .disp select { position:absolute; inset:0; width:100%; height:100%; opacity:0; font-size:16px; cursor:pointer; }
+  .disp.locked b { color:var(--g4); }
+  .disp.locked b::after { content:" 🔒"; font-size:10px; }
+  .tapkey { min-height:56px; }
+
+  /* Flat knobs */
+  .knobs { display:flex; justify-content:space-around; align-items:flex-start; gap:6px; }
+  .knob { position:relative; width:88px; display:flex; flex-direction:column; align-items:center; gap:2px; touch-action:none; cursor:ns-resize; }
+  .knob .dial { position:relative; width:88px; height:88px; }
+  .knob svg { position:absolute; inset:0; }
+  .knob .rim { position:absolute; left:17px; top:17px; width:54px; height:54px; border-radius:50%; background:#0F0F0F; box-shadow:2px 4px 8px rgba(0,0,0,.22), 0 1px 2px rgba(0,0,0,.25); }
+  .knob .cap { position:absolute; left:5px; top:5px; width:44px; height:44px; border-radius:50%; background:#232322; box-shadow:inset 0 1px 0 rgba(255,255,255,.25); }
+  .knob .cap i { position:absolute; left:20.5px; top:5px; width:3px; height:13px; border-radius:2px; background:#F2F2EE; }
+  .knob.alu .rim { background:#C9C9C4; } .knob.alu .cap { background:#F7F7F4; } .knob.alu .cap i { background:#151515; }
+  .knob.orange-k .rim { background:color-mix(in srgb, var(--accent) 72%, #000); } .knob.orange-k .cap { background:var(--accent); } .knob.orange-k .cap i { background:#FFF; }
+  .knob .val { font-family:var(--mono); font-size:11px; color:var(--g6); }
+  .knob:focus-within .dial { outline:2px solid var(--accent); outline-offset:-2px; border-radius:50%; }
+
+  .dock { position:fixed; left:0; right:0; bottom:0; z-index:3; background:rgba(227,227,223,.94); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
+          padding: 12px calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 14px) calc(env(safe-area-inset-left) + 16px); }
+  .dock .inner { max-width:488px; margin:0 auto; display:flex; gap:6px; }
+  .dock button { flex:1; min-height:60px; font-size:14px; }
+
+  /* Help sheet */
+  .key-sm { min-height:34px; padding:0 10px; font-size:11px; background:var(--paper); border-radius:5px; box-shadow:0 1px 0 var(--g3), 0 3px 6px rgba(0,0,0,.12); }
+  #helpBtn { width:34px; padding:0; font-size:14px; }
+  dialog#help { border:0; padding:0; margin:auto; width:min(560px, 100vw); max-width:100vw; height:100%; max-height:100dvh; background:var(--bg); color:var(--ink);
+                display:none; flex-direction:column; overflow:hidden; }
+  dialog#help[open] { display:flex; }
+  dialog#help::backdrop { background:rgba(17,17,17,.55); }
+  @media (min-width:600px) { dialog#help { height:auto; max-height:min(86vh, 900px); border-radius:12px; box-shadow:0 20px 60px rgba(0,0,0,.35); } }
+  .help-bar { display:flex; justify-content:space-between; align-items:center; gap:10px;
+              padding: calc(env(safe-area-inset-top) + 12px) calc(env(safe-area-inset-right) + 16px) 10px calc(env(safe-area-inset-left) + 16px); }
+  .help-bar h2 { margin:0; font-family:var(--mono); font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; }
+  .help-bar, .help-toc { flex:none; }
+  .help-toc { display:flex; gap:6px; overflow-x:auto; padding:0 16px 10px; scrollbar-width:none; border-bottom:1px solid var(--g2); }
+  .help-toc::-webkit-scrollbar { display:none; }
+  .help-toc a { flex:none; font-family:var(--mono); font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--screen-text); background:var(--ink);
+                text-decoration:none; border-radius:4px; padding:7px 9px; }
+  .help-body { flex:1; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; padding: 14px calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 28px) calc(env(safe-area-inset-left) + 16px);
+               font-size:15px; line-height:1.5; }
+  .help-lead { font-size:17px; line-height:1.45; margin:0 0 6px; }
+  .help-body section { padding-top:14px; scroll-margin-top:8px; }
+  .help-body h3 { margin:0 0 8px; font-family:var(--mono); font-size:11px; font-weight:600; letter-spacing:.1em; text-transform:uppercase;
+                  display:flex; align-items:center; gap:8px; }
+  .help-body h3::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--accent); }
+  .help-body ol, .help-body ul { margin:0; padding-left:20px; display:flex; flex-direction:column; gap:6px; }
+  .help-body ul { margin-top:10px; }
+  .help-body p { margin:0 0 8px; }
+  .help-body dl { margin:0; display:flex; flex-direction:column; gap:10px; }
+  .help-body dt { font-family:var(--mono); font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; }
+  .help-body dd { margin:2px 0 0; color:var(--g6); }
+  .help-table { width:100%; border-collapse:collapse; margin:0; background:var(--paper); border-radius:6px; overflow:hidden; box-shadow:0 1px 0 var(--g3); }
+  .help-table td { padding:7px 10px; border-top:1px solid var(--g1); }
+  .help-table tr:first-child td { border-top:0; }
+  .help-table td:first-child { width:54px; font-family:var(--mono); font-weight:600; color:var(--accent); white-space:nowrap; }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="back" href="./" aria-label="Back to Hamoru"><img src="icon.svg" alt="">‹ Hamoru</a>
+  <div class="right">
+    <h1>Loop <span class="led" id="led" aria-hidden="true"></span></h1>
+    <button id="helpBtn" class="key-sm" type="button" aria-label="Help" aria-haspopup="dialog">?</button>
+  </div>
+</header>
+
+<main>
+  <section class="screen readout" aria-label="Loop position">
+    <div class="row"><span id="loopInfo">2 bars · 4/4</span><a id="latInfo" href="latency.html">Lat –</a></div>
+    <div class="bigrow"><span class="pos" id="pos">1.1</span><span class="bpm"><span id="bpmShow">100</span><small>BPM</small></span></div>
+    <div class="beats" id="beats" aria-hidden="true"></div>
+  </section>
+  <p class="hint" id="hint" aria-live="polite">Put on headphones and press Start.</p>
+
+  <div class="banks" id="banks">
+    <button class="bank" type="button" data-bank="0"><b>A</b><span class="st">Empty</span><span class="lv"><i></i></span><span class="prog"></span></button>
+    <button class="bank" type="button" data-bank="1"><b>B</b><span class="st">Empty</span><span class="lv"><i></i></span><span class="prog"></span></button>
+    <button class="bank" type="button" data-bank="2"><b>C</b><span class="st">Empty</span><span class="lv"><i></i></span><span class="prog"></span></button>
+    <button class="bank" type="button" data-bank="3"><b>D</b><span class="st">Empty</span><span class="lv"><i></i></span><span class="prog"></span></button>
+  </div>
+
+  <div class="fkeys">
+    <button class="key" type="button" id="dubKey" aria-pressed="false">＋ Dub</button>
+    <button class="key" type="button" id="undoKey" aria-pressed="false">↶ Undo</button>
+    <button class="key" type="button" id="clearKey" aria-pressed="false">✕ Clear</button>
+  </div>
+
+  <div class="displays">
+    <label class="screen disp" id="bpmDisp"><span class="lbl">Tempo</span><b id="bpmVal">100</b><select id="bpm" aria-label="Tempo in BPM"></select></label>
+    <label class="screen disp" id="barsDisp"><span class="lbl">Bars</span><b id="barsVal">2</b>
+      <select id="bars" aria-label="Loop length in bars"><option value="1">1 bar</option><option value="2" selected>2 bars</option><option value="4">4 bars</option><option value="8">8 bars</option></select>
+    </label>
+    <label class="screen disp"><span class="lbl">Click</span><b id="clickVal">On</b>
+      <select id="click" aria-label="Click"><option value="on">On</option><option value="off">Off</option></select>
+    </label>
+    <button class="key tapkey" type="button" id="tapBtn">Tap</button>
+  </div>
+
+  <div class="knobs">
+    <div class="knob orange-k" data-input="loopGain">
+      <div class="dial"><svg viewBox="0 0 88 88" aria-hidden="true"><circle cx="44" cy="44" r="39" fill="none" stroke="#C9C9C4" stroke-width="2" stroke-dasharray="183.78 245" transform="rotate(135 44 44)"/><circle class="arc" cx="44" cy="44" r="39" fill="none" stroke="#FF5A1F" stroke-width="2" stroke-dasharray="0 245" transform="rotate(135 44 44)"/></svg><div class="rim"><div class="cap"><i></i></div></div></div>
+      <span class="lbl">Loops</span><span class="val"></span>
+      <input id="loopGain" class="sr" type="range" min="0" max="1.5" step="0.01" value="1" aria-label="Loop level">
+    </div>
+    <div class="knob" data-input="monitor">
+      <div class="dial"><svg viewBox="0 0 88 88" aria-hidden="true"><circle cx="44" cy="44" r="39" fill="none" stroke="#C9C9C4" stroke-width="2" stroke-dasharray="183.78 245" transform="rotate(135 44 44)"/><circle class="arc" cx="44" cy="44" r="39" fill="none" stroke="#FF5A1F" stroke-width="2" stroke-dasharray="0 245" transform="rotate(135 44 44)"/></svg><div class="rim"><div class="cap"><i></i></div></div></div>
+      <span class="lbl">Voice</span><span class="val"></span>
+      <input id="monitor" class="sr" type="range" min="0" max="1.5" step="0.01" value="0.8" aria-label="Your voice in headphones">
+    </div>
+    <div class="knob alu" data-input="clickGain">
+      <div class="dial"><svg viewBox="0 0 88 88" aria-hidden="true"><circle cx="44" cy="44" r="39" fill="none" stroke="#C9C9C4" stroke-width="2" stroke-dasharray="183.78 245" transform="rotate(135 44 44)"/><circle class="arc" cx="44" cy="44" r="39" fill="none" stroke="#FF5A1F" stroke-width="2" stroke-dasharray="0 245" transform="rotate(135 44 44)"/></svg><div class="rim"><div class="cap"><i></i></div></div></div>
+      <span class="lbl">Click</span><span class="val"></span>
+      <input id="clickGain" class="sr" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Click level">
+    </div>
+  </div>
+</main>
+
+<nav class="dock" aria-label="Transport">
+  <div class="inner">
+    <button id="startBtn" class="orange" type="button">● Start</button>
+    <button id="playBtn" class="black" type="button" hidden>▶ Play</button>
+  </div>
+</nav>
+
+<dialog id="help" aria-labelledby="helpTitle">
+  <div class="help-bar">
+    <h2 id="helpTitle">Loop help</h2>
+    <button id="helpClose" class="key-sm" type="button">Close ✕</button>
+  </div>
+  <div class="help-body">
+    <p class="help-lead">Build a song out of layers: record a loop, then sing over it, again and again. Four banks, A to D, all locked to one tempo.</p>
+
+    <section>
+      <h3>First loop</h3>
+      <ol>
+        <li>Put on headphones and press <b>Start</b>.</li>
+        <li>Set <b>Tempo</b> and <b>Bars</b> (or tap the tempo on <b>Tap</b>).</li>
+        <li>Tap <b>A</b>. You get one bar of clicks to count you in, then it records.</li>
+        <li>Sing. When the loop comes round, A stops recording by itself and plays.</li>
+      </ol>
+    </section>
+
+    <section>
+      <h3>Tap a bank</h3>
+      <table class="help-table">
+        <tr><td>Empty</td><td>Records one loop, starting on the next bar</td></tr>
+        <tr><td>Wait</td><td>Tap again to cancel before it starts</td></tr>
+        <tr><td>Play</td><td>Mutes it</td></tr>
+        <tr><td>Muted</td><td>Brings it back</td></tr>
+        <tr><td>Dub</td><td>Stops overdubbing</td></tr>
+      </table>
+    </section>
+
+    <section>
+      <h3>Dub · Undo · Clear</h3>
+      <p>Press one of these, then tap a bank.</p>
+      <dl>
+        <dt>＋ Dub</dt><dd>Adds to a loop that's already there. It keeps layering every time round until you tap the bank again.</dd>
+        <dt>↶ Undo</dt><dd>Takes the bank back to before its last recording, overdub or clear. Undo again to redo.</dd>
+        <dt>✕ Clear</dt><dd>Empties the bank. Undo brings it back.</dd>
+      </dl>
+    </section>
+
+    <section>
+      <h3>Good to know</h3>
+      <ul>
+        <li><b>Tempo and Bars are locked</b> once any bank has a loop. Clear all four to change them.</li>
+        <li><b>■ Stop</b> stops everything and goes back to bar 1. <b>▶ Play</b> starts all your loops again.</li>
+        <li><b>Lat</b> (top right of the screen) is the headphone delay. Run the latency test once with the headphones you're using, and your recordings will line up with the beat. Wired EarPods are tightest; wireless earbuds work too.</li>
+        <li>Knobs: <b>Loops</b> is the level of everything recorded, <b>Voice</b> is how loud you hear yourself live, <b>Click</b> is the metronome. Drag up or down to turn.</li>
+        <li>Loops live only in this page. Reloading or leaving clears them.</li>
+      </ul>
+    </section>
+  </div>
+</dialog>
+
+<script src="loop-worklet.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const BANK_NAMES = ["A", "B", "C", "D"];
+let ctx = null, engine = null, stream = null, st = null, action = "auto", taps = [], estLatencyMs = null;
+const bankEls = [...document.querySelectorAll(".bank")];
+
+// ---------- Tempo pickers ----------
+for (let b = 40; b <= 240; b++) $("bpm").add(new Option(b + " BPM", b, b === 100, b === 100));
+function sendTempo() {
+  engine && engine.send({ tempo: +$("bpm").value, bars: +$("bars").value });
+  showSettings();
+}
+function showSettings() {
+  $("bpmVal").textContent = $("bpm").value;
+  $("barsVal").textContent = $("bars").value;
+  $("clickVal").textContent = $("click").value === "on" ? "On" : "Off";
+}
+$("bpm").addEventListener("change", sendTempo);
+$("bars").addEventListener("change", sendTempo);
+$("click").addEventListener("change", () => { engine && engine.send({ clickOn: $("click").value === "on" }); showSettings(); });
+$("tapBtn").addEventListener("click", () => {
+  if (locked()) return;
+  const now = performance.now();
+  taps = taps.filter((t) => now - t < 2500);
+  taps.push(now);
+  if (taps.length >= 3) {
+    const gaps = taps.slice(1).map((t, i) => t - taps[i]);
+    const bpm = Math.round(60000 / (gaps.reduce((a, b) => a + b) / gaps.length));
+    $("bpm").value = Math.min(240, Math.max(40, bpm));
+    sendTempo();
+  }
+});
+showSettings();
+
+// ---------- Knobs (same as the harmoniser page) ----------
+const ARC = 183.78;
+document.querySelectorAll(".knob").forEach((k) => {
+  const input = $(k.dataset.input), cap = k.querySelector(".cap"), arc = k.querySelector(".arc"), val = k.querySelector(".val");
+  const min = +input.min, max = +input.max;
+  const draw = () => {
+    const v = (+input.value - min) / (max - min);
+    cap.style.transform = "rotate(" + (-135 + 270 * v) + "deg)";
+    arc.setAttribute("stroke-dasharray", (ARC * v).toFixed(2) + " 245");
+    val.textContent = Math.round(v * 100);
+    engine && engine.send({ [k.dataset.input]: +input.value });
+  };
+  input.addEventListener("input", draw);
+  draw();
+  let startY = 0, startV = 0;
+  k.addEventListener("pointerdown", (e) => { startY = e.clientY; startV = +input.value; k.setPointerCapture(e.pointerId); input.focus({ preventScroll: true }); });
+  k.addEventListener("pointermove", (e) => {
+    if (!k.hasPointerCapture(e.pointerId)) return;
+    const next = Math.min(max, Math.max(min, startV + (startY - e.clientY) / 150 * (max - min)));
+    if (next === +input.value) return;
+    input.value = next;
+    input.dispatchEvent(new Event("input"));
+  });
+});
+
+// ---------- Function keys: pick one, then tap a bank ----------
+const ACTION_KEYS = { dub: "dubKey", undo: "undoKey", clear: "clearKey" };
+function setAction(a) {
+  action = action === a ? "auto" : a;
+  for (const k in ACTION_KEYS) $(ACTION_KEYS[k]).setAttribute("aria-pressed", String(action === k));
+  render();
+}
+for (const k in ACTION_KEYS) $(ACTION_KEYS[k]).addEventListener("click", () => setAction(k));
+
+bankEls.forEach((el, i) => el.addEventListener("pointerdown", (e) => {
+  // pointerdown, not click: a loop button has to answer the moment it's hit.
+  e.preventDefault();
+  if (!engine) { hint("Press Start first."); return; }
+  engine.send({ cmd: "tap", bank: i, action });
+  if (action !== "auto") setAction(action);   // one-shot: back to normal
+}));
+bankEls.forEach((el, i) => el.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && engine) { e.preventDefault(); engine.send({ cmd: "tap", bank: i, action }); if (action !== "auto") setAction(action); }
+}));
+
+$("startBtn").addEventListener("click", start);
+$("playBtn").addEventListener("click", () => engine && engine.send({ cmd: st && st.running ? "stop" : "play" }));
+
+async function start() {
+  $("startBtn").disabled = true;
+  // iOS only lets audio start inside the tap itself, so create and resume the context before any await.
+  try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (e) {}
+  const AC = window.AudioContext || window.webkitAudioContext;
+  ctx = new AC({ latencyHint: "interactive" });
+  ctx.resume();
+  let step = "microphone";
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("this page needs to be opened from an https:// address");
+    hint("Starting microphone…");
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    // Safari crackles when the context's rate differs from the mic's: rebuild at the mic's rate.
+    const micRate = stream.getAudioTracks()[0]?.getSettings?.().sampleRate;
+    if (micRate && micRate !== ctx.sampleRate) {
+      try { await ctx.close(); ctx = new AC({ latencyHint: "interactive", sampleRate: micRate }); }
+      catch (e) { ctx = new AC({ latencyHint: "interactive" }); }
+    }
+    await ctx.resume().catch(() => {});
+    if (ctx.state !== "running") {
+      hint("Tap anywhere to turn the sound on.");
+      await new Promise((res) => document.addEventListener("pointerdown", () => ctx.resume().then(res), { once: true }));
+    }
+    step = "audio engine";
+    engine = await makeEngine(ctx, onEngineMessage);
+    const src = ctx.createMediaStreamSource(stream);
+    src.connect(engine.input);
+    engine.output.connect(ctx.destination);
+    // Latency: the measured result from the latency test, or the browser's own estimate.
+    const saved = parseFloat(localStorage.getItem("hamoru.latencyMs"));
+    estLatencyMs = isFinite(saved) ? null : Math.round(((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 2000);
+    const lat = isFinite(saved) ? saved : estLatencyMs;
+    $("latInfo").textContent = isFinite(saved) ? "Lat " + saved + " ms" : "Lat ~" + lat + " ms · test ›";
+    engine.send({
+      tempo: +$("bpm").value, bars: +$("bars").value, latencyMs: lat, clickOn: $("click").value === "on",
+      monitor: +$("monitor").value, loopGain: +$("loopGain").value, clickGain: +$("clickGain").value
+    });
+    try { if (navigator.wakeLock) await navigator.wakeLock.request("screen"); } catch (e) {}
+    document.addEventListener("visibilitychange", async () => {
+      if (document.visibilityState === "visible") {
+        ctx.resume();
+        try { if (navigator.wakeLock) await navigator.wakeLock.request("screen"); } catch (e) {}
+      }
+    });
+    $("startBtn").hidden = true;
+    $("playBtn").hidden = false;
+  } catch (err) {
+    hint("Couldn’t start (" + step + "): " + (err && err.message ? err.message : err));
+    $("startBtn").disabled = false;
+  }
+}
+
+// AudioWorklet from its own file; ScriptProcessor if the browser refuses it.
+async function makeEngine(ctx, onMessage) {
+  try {
+    await ctx.audioWorklet.addModule("loop-worklet.js");
+    const node = new AudioWorkletNode(ctx, "loop-machine", {
+      numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
+      channelCount: 1, channelCountMode: "explicit", channelInterpretation: "speakers"
+    });
+    node.port.onmessage = (e) => onMessage(e.data);
+    return { kind: "AudioWorklet", input: node, output: node, send: (m) => node.port.postMessage(m) };
+  } catch (e) {
+    console.warn("AudioWorklet unavailable, using ScriptProcessor:", e);
+    const sp = ctx.createScriptProcessor(512, 1, 2);
+    const core = new LoopCore(ctx.sampleRate, onMessage);
+    sp.onaudioprocess = (ev) => {
+      const out = [ev.outputBuffer.getChannelData(0), ev.outputBuffer.getChannelData(1)];
+      core.process(ev.inputBuffer.getChannelData(0), out, out[0].length);
+    };
+    return { kind: "ScriptProcessor", input: sp, output: sp, send: (m) => core.message(m) };
+  }
+}
+
+function onEngineMessage(m) {
+  if (m.type !== "state") return;
+  st = m;
+  if (!render.queued) { render.queued = true; requestAnimationFrame(() => { render.queued = false; render(); }); }
+}
+
+const LABEL = { empty: "Empty", armed: "Wait…", rec: "● Rec", play: "▶ Play", mute: "Muted", dub: "＋ Dub" };
+let beatsKey = "";
+function render() {
+  if (!st) return;
+  const beatsTotal = st.bars * 4;
+  // Beat cells
+  if (beatsKey !== String(beatsTotal)) {
+    beatsKey = String(beatsTotal);
+    $("beats").style.gridTemplateColumns = "repeat(" + beatsTotal + ", minmax(0,1fr))";
+    $("beats").innerHTML = Array.from({ length: beatsTotal }, (_, i) => '<i class="' + (i % 4 === 0 ? "bar" : "") + '"></i>').join("");
+  }
+  const counting = st.running && st.t < 0;
+  const beatIdx = st.running ? (counting ? 4 + Math.floor(st.t / st.beatLen) : Math.floor((st.t % st.len) / st.beatLen)) : -1;
+  $("beats").classList.toggle("count", counting);
+  [...$("beats").children].forEach((el, i) => el.classList.toggle("now", i === beatIdx));
+  $("pos").textContent = !st.running ? "1.1" : counting ? "−" + (4 - beatIdx) : (Math.floor(beatIdx / 4) + 1) + "." + (beatIdx % 4 + 1);
+  $("bpmShow").textContent = st.bpm;
+  $("loopInfo").textContent = st.bars + (st.bars === 1 ? " bar" : " bars") + " · 4/4 · " + (st.len / ctx.sampleRate).toFixed(1) + " s";
+  $("led").classList.toggle("on", st.running);
+  $("playBtn").textContent = st.running ? "■ Stop" : "▶ Play";
+
+  // Banks
+  const anyLoop = st.banks.some((b) => b.state !== "empty");
+  st.banks.forEach((b, i) => {
+    const el = bankEls[i];
+    el.className = "bank " + b.state + (action !== "auto" && (action === "undo" ? b.hasUndo : action === "clear" ? b.state !== "empty" : b.state === "play" || b.state === "mute" || b.state === "dub") ? " target" : "");
+    el.querySelector(".st").textContent = LABEL[b.state];
+    el.querySelector(".lv i").style.height = Math.min(100, Math.sqrt(b.peak) * 110) + "%";
+    let prog = 0;
+    if (st.running && st.t >= 0 && (b.state === "rec")) prog = Math.min(1, (st.t - b.recStart) / st.len);
+    else if (st.running && st.t >= 0 && b.state !== "empty" && b.state !== "armed") prog = (st.t % st.len) / st.len;
+    el.querySelector(".prog").style.width = (prog * 100) + "%";
+    el.setAttribute("aria-label", "Bank " + BANK_NAMES[i] + ": " + LABEL[b.state]);
+  });
+
+  // Tempo locks once anything is recorded
+  const lock = locked();
+  $("bpm").disabled = $("bars").disabled = $("tapBtn").disabled = lock;
+  $("bpmDisp").classList.toggle("locked", lock);
+  $("barsDisp").classList.toggle("locked", lock);
+
+  // One line of help for right now
+  const s = st.banks.map((b) => b.state);
+  let h;
+  if (action === "dub") h = "Tap a bank to sing on top of it. Tap it again to stop.";
+  else if (action === "undo") h = "Tap a bank to undo its last take.";
+  else if (action === "clear") h = "Tap a bank to empty it.";
+  else if (counting) h = "Count-in… recording starts on bar 1.";
+  else if (s.includes("rec")) h = "Recording " + BANK_NAMES[s.indexOf("rec")] + ". It stops by itself when the loop comes round.";
+  else if (s.includes("armed")) h = "Recording " + BANK_NAMES[s.indexOf("armed")] + " from the next bar.";
+  else if (s.includes("dub")) h = "Overdubbing " + BANK_NAMES[s.indexOf("dub")] + ". Tap it again to stop.";
+  else if (!anyLoop) h = "Set the tempo, then tap A to record your first loop.";
+  else if (!st.running) h = "Press ▶ Play to hear your loops.";
+  else if (s.includes("empty")) h = "Tap an empty bank to add a layer, or a playing one to mute it.";
+  else h = "All four banks full. Use ＋ Dub to add more to one.";
+  hint(h);
+}
+
+function locked() { return !!st && st.banks.some((b) => b.state !== "empty"); }
+function hint(t) { if ($("hint").textContent !== t) $("hint").textContent = t; }
+
+// ---------- Help sheet ----------
+(() => {
+  const dlg = $("help");
+  $("helpBtn").addEventListener("click", () => (dlg.showModal ? dlg.showModal() : dlg.setAttribute("open", "")));
+  const close = () => (dlg.close ? dlg.close() : dlg.removeAttribute("open"));
+  $("helpClose").addEventListener("click", close);
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); });
+})();
+</script>
+</body>
+</html>

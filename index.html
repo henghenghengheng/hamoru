@@ -66,6 +66,9 @@
   .disp .lbl { color:var(--g3); }
   .disp b { font-family:var(--mono); font-size:20px; font-weight:500; line-height:1; }
   .disp b::after { content:" ▾"; font-size:10px; color:var(--g4); vertical-align:middle; }
+  .disp.wide { grid-column:1 / -1; flex-direction:row; align-items:center; gap:10px; min-height:46px; }
+  .disp.wide b { font-size:14px; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .disp.wide small { font-family:var(--mono); font-size:10px; color:var(--accent); letter-spacing:.06em; }
   .disp select { position:absolute; inset:0; width:100%; height:100%; opacity:0; font-size:16px; cursor:pointer; } /* 16px stops iOS zooming */
 
   /* Flat knobs */
@@ -194,6 +197,9 @@
         <option value="fixed">Fixed intervals (no pitch tracking)</option>
       </select>
     </label>
+    <label class="screen disp wide"><span class="lbl">Mic</span><b id="micDisp">Auto</b><small id="micNote"></small>
+      <select id="mic" aria-label="Microphone"><option value="">Auto (phone decides)</option></select>
+    </label>
   </div>
 
   <div class="knobs">
@@ -282,6 +288,7 @@
         <dt>KEY · SCALE</dt><dd>The key of your song, major or minor. Tap a display to change it.</dd>
         <dt>MODE · SNAP</dt><dd>Harmonies follow the note you sing and stay in the key, like a backing choir. Best for melodies.</dd>
         <dt>MODE · FIXED</dt><dd>Each voice is always the same distance from your voice (major 3rd, 5th, octaves, major 6th), whatever the key. Use it for chant-like or out-of-key singing.</dd>
+        <dt>MIC</dt><dd>Which microphone you sing into. On Auto the phone decides: with AirPods in, it uses the AirPods' mic, which can sound thin. Choose <b>iPhone Microphone</b> to sing into the phone while still listening on your earbuds. The list fills in after Start, and your choice is remembered.</dd>
         <dt>HARM knob</dt><dd>How loud the harmonies are. Drag up or down on the knob to turn it.</dd>
         <dt>DRY knob</dt><dd>How loud your own voice is in the headphones.</dd>
         <dt>LEFT HAND = LEVEL</dt><dd>When on, raise your left hand to make the harmonies louder and lower it to make them quieter, while your right hand picks the voices.</dd>
@@ -317,6 +324,7 @@
         <dt>Camera or mic refused</dt><dd>In Safari, tap <b>aA</b> in the address bar → Website Settings → allow Camera and Microphone, then reload.</dd>
         <dt>Crackles or dropouts</dt><dd>Close other apps and tabs, and turn the HARM knob down a little. Fewer voices is lighter work for the phone.</dd>
         <dt>Fingers miscounted</dt><dd>Add light, move your hand further from your face, and show the palm square-on with fingers spread.</dd>
+        <dt>Voice sounds thin or muffled</dt><dd>With wireless earbuds the phone may be using their mic. Set MIC to iPhone Microphone.</dd>
         <dt>Feels laggy</dt><dd>Wireless earbuds add delay. If it bothers you, switch to wired EarPods: run the latency test to compare.</dd>
         <dt>Harmonies sound wrong</dt><dd>Check KEY and SCALE match the song. If the voices jump around, sing a clearer, steadier tone, or switch MODE to FIXED.</dd>
         <dt>Screen went dark</dt><dd>Leaving the page pauses things; come back and it picks up again. Keep the phone plugged in for long sessions.</dd>
@@ -350,6 +358,7 @@
 
 <video id="video" playsinline webkit-playsinline muted autoplay></video>
 
+<script src="mic-select.js"></script>
 <script type="module">
 
 // ---------- Pitch-shifting harmoniser (AudioWorklet) ----------
@@ -574,6 +583,7 @@ const canvas = $("view"), g = canvas.getContext("2d"), video = $("video"), statu
 let audioCtx, node, analyser, engineKind = "", recDest, landmarker, lastVideoTime = -1;
 let stable = 0, candidate = 0, candidateSince = 0, lastMidi = null, leftLevel = 1;
 let recorder = null, chunks = [];
+let micStream = null, micSrc = null, engineIn = null;
 const timeBuf = new Float32Array(2048);
 
 $("startBtn").addEventListener("click", start);
@@ -626,6 +636,26 @@ function showVoices(active) {
   voiceEls.forEach((el, i) => el.classList.toggle("on", i < active));
 }
 
+// ---------- Mic picker ----------
+const refreshMics = MicChoice.attach($("mic"), {
+  getTrack: () => micStream && micStream.getAudioTracks()[0],
+  // Swap only the audio: the camera keeps running.
+  onPick: async (fresh) => {
+    if (micStream) micStream.getAudioTracks().forEach((t) => t.stop());
+    micStream = fresh;
+    if (micSrc) micSrc.disconnect();
+    micSrc = audioCtx.createMediaStreamSource(fresh);
+    micSrc.connect(engineIn);
+    micSrc.connect(analyser);
+  },
+  show: (label) => {
+    $("micDisp").textContent = label || "Auto";
+    const rate = micStream && micStream.getAudioTracks()[0]?.getSettings?.().sampleRate;
+    // The context was built at the first mic's rate; a different rate can crackle in Safari.
+    $("micNote").textContent = audioCtx && rate && rate !== audioCtx.sampleRate ? "Reload if crackly" : "";
+  }
+});
+
 async function start() {
   $("startBtn").disabled = true;
   // iOS only lets audio start inside the tap itself, so create and resume the context before any await.
@@ -639,10 +669,8 @@ async function start() {
       throw new Error("this page needs to be opened from an https:// address in Safari");
     }
     statusEl.textContent = "Starting camera and microphone…";
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }
-    });
+    const stream = await MicChoice.getStream({ facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } });
+    micStream = stream;
     video.srcObject = stream;
     await video.play();
     // Match the canvas to whatever the camera gives (portrait or landscape).
@@ -666,11 +694,13 @@ async function start() {
     const engine = await makeEngine(audioCtx);
     node = engine.port ? { port: engine.port } : engine;
     engineKind = engine.kind;
-    const src = audioCtx.createMediaStreamSource(stream);
+    micSrc = audioCtx.createMediaStreamSource(stream);
+    engineIn = engine.input;
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 2048;
-    src.connect(engine.input);
-    src.connect(analyser);
+    micSrc.connect(engineIn);
+    micSrc.connect(analyser);
+    refreshMics();
     engine.output.connect(audioCtx.destination);
     recDest = audioCtx.createMediaStreamDestination();
     engine.output.connect(recDest);

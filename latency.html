@@ -129,6 +129,12 @@
   .steps li.done b::after { content:" ✓"; color:var(--accent); }
   .hint { font-size:16px; line-height:1.4; margin:0; min-height:2.8em; }
   .verdict b { font-family:var(--mono); font-size:12px; letter-spacing:.1em; text-transform:uppercase; display:block; margin-bottom:2px; }
+  .micpick { position:relative; display:flex; align-items:center; gap:10px; margin-top:8px; padding:0 12px; min-height:44px; border-radius:6px; cursor:pointer;
+             background:var(--screen); color:var(--screen-text); box-shadow:inset 0 3px 10px rgba(0,0,0,.9), 0 1px 0 rgba(255,255,255,.8); }
+  .micpick .lbl { color:var(--g3); }
+  .micpick b { flex:1; min-width:0; font-family:var(--mono); font-size:13px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .micpick b::after { content:" ▾"; font-size:10px; color:var(--g4); }
+  .micpick select { position:absolute; inset:0; width:100%; height:100%; opacity:0; font-size:16px; cursor:pointer; }
 </style>
 </head>
 <body>
@@ -167,6 +173,9 @@
   <section>
     <div class="between lbl"><span>Mic in</span><span id="engineTag">Not started</span></div>
     <div class="meter" id="levelBar" aria-hidden="true"></div>
+    <label class="micpick"><span class="lbl">Mic</span><b id="micDisp">Auto</b>
+      <select id="mic" aria-label="Microphone"><option value="">Auto (phone decides)</option></select>
+    </label>
     <div id="gainRow" hidden>
       <div class="lbl" style="margin-top:14px">Your voice in headphones</div>
       <input id="gain" type="range" min="0" max="1.5" step="0.01" value="0.8" aria-label="Your voice in headphones">
@@ -192,12 +201,13 @@
 </nav>
 
 <script src="latency-worklet.js"></script>
+<script src="mic-select.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
 const PINGS = 20, SEGMENTS = 20;
 
-let ctx = null, engine = null, stream = null, mode = "off";
+let ctx = null, engine = null, stream = null, micSrc = null, mode = "off";
 let latencies = [], missed = 0, order = [], blockSize = 0, level = 0;
 
 // Build the ping slots and the meter segments once.
@@ -212,6 +222,21 @@ $("testBtn").addEventListener("click", () => setMode(mode === "test" ? "off" : "
 $("gain").addEventListener("input", () => engine && engine.send({ gain: +$("gain").value }));
 $("copyBtn").addEventListener("click", copyResults);
 
+// Mic picker: test each mic to compare their delay.
+const refreshMics = MicChoice.attach($("mic"), {
+  getTrack: () => stream && stream.getAudioTracks()[0],
+  onPick: async (fresh) => {
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = fresh;
+    if (micSrc) micSrc.disconnect();
+    micSrc = ctx.createMediaStreamSource(fresh);
+    micSrc.connect(engine.input);
+    if (mode === "test") setMode("off");
+    showDetails();
+  },
+  show: (label) => { $("micDisp").textContent = label || "Auto"; }
+});
+
 async function start() {
   $("startBtn").disabled = true;
   // iOS only lets audio start inside the tap itself, so create and resume the context before any await.
@@ -225,9 +250,7 @@ async function start() {
       throw new Error("this page needs to be opened from an https:// address");
     }
     setStatus("Starting microphone…");
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
-    });
+    stream = await MicChoice.getStream(false);
     // Safari crackles when the context's rate differs from the mic's: rebuild at the mic's rate.
     const micRate = stream.getAudioTracks()[0]?.getSettings?.().sampleRate;
     if (micRate && micRate !== ctx.sampleRate) {
@@ -244,8 +267,9 @@ async function start() {
 
     step = "audio engine";
     engine = await makeEngine(ctx, onEngineMessage);
-    const src = ctx.createMediaStreamSource(stream);
-    src.connect(engine.input);
+    micSrc = ctx.createMediaStreamSource(stream);
+    micSrc.connect(engine.input);
+    refreshMics();
     engine.output.connect(ctx.destination);
     engine.send({ gain: +$("gain").value, mode: "off" });
 

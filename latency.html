@@ -143,12 +143,12 @@
 <main>
   <section aria-label="Steps">
     <ol class="steps">
-      <li id="step1" class="now"><b>1</b>Wired phones in</li>
+      <li id="step1" class="now"><b>1</b>Headphones on</li>
       <li id="step2"><b>2</b>Earbud on the mic</li>
       <li id="step3"><b>3</b>Test · keep still</li>
     </ol>
   </section>
-  <p class="hint" id="status" aria-live="polite">Plug in wired headphones and press Start. Not the speaker, not AirPods.</p>
+  <p class="hint" id="status" aria-live="polite">Put on headphones and press Start. Wired EarPods are fastest; wireless earbuds work with more delay.</p>
 
   <section class="screen" aria-live="polite">
     <div class="row"><span>Delay · mic → ear</span><span id="count"></span></div>
@@ -405,7 +405,7 @@ async function copyResults() {
 function showStep() {
   const done = latencies.length + missed >= PINGS || (mode !== "test" && latencies.length > 0);
   const allMissed = mode !== "test" && missed > 0 && latencies.length === 0;
-  let now = 2, hint = "Hold an earbud against the mic: the one on the headphone cable, or the phone's bottom mic. Then press Test.";
+  let now = 2, hint = "Hold an earbud against the mic: the one on the cable for EarPods, or the phone's bottom mic for wireless. Then press Test.";
   if (mode === "test") { now = 3; hint = "Volume up. Keep still for about 10 seconds…"; }
   else if (mode === "monitor") { now = 0; hint = "You're hearing yourself with no effects. If this feels fine to sing with, Hamoru will too."; }
   else if (allMissed) { now = 2; hint = "Nothing came back. Turn the volume up, hold the earbud closer to the mic, and press Test again."; }

@@ -13,8 +13,8 @@ Pages, any static host) or on `localhost` (`python3 -m http.server`).
 Browsers only give camera and microphone access to secure pages, so
 opening it as a `file://` URL won't work.
 
-Use **wired headphones**. The phone's speaker feeds back into the mic,
-and Bluetooth headphones add too much delay to sing along with.
+Use **headphones**. Wired EarPods give the lowest delay; AirPods and other
+wireless earbuds work too, with more delay. The phone's speaker feeds back into the mic.
 
 ## Pages
 

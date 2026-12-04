@@ -119,6 +119,16 @@
   .help-link { color:var(--ink); text-decoration:none; background:var(--paper); border-radius:5px; width:34px; min-height:34px; display:grid; place-items:center;
                font-size:14px; font-weight:600; box-shadow:0 1px 0 var(--g3), 0 3px 6px rgba(0,0,0,.12); }
   .top .right { display:flex; align-items:center; gap:12px; }
+  /* Three steps, one lit at a time */
+  .steps { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:6px; }
+  .steps li { border-radius:6px; padding:8px 9px; min-height:64px; display:flex; flex-direction:column; gap:3px;
+              background:var(--g1); color:var(--g4); border:1px dashed var(--g3); font-family:var(--mono); font-size:11px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; line-height:1.25; }
+  .steps li b { font-size:15px; }
+  .steps li.now { background:var(--ink); color:var(--screen-text); border:1px solid transparent; box-shadow:inset 0 -4px 0 var(--accent), 0 2px 0 #000, 0 6px 12px rgba(0,0,0,.25); }
+  .steps li.done { background:var(--paper); color:var(--ink); border:1px solid transparent; box-shadow:0 1px 0 var(--g3); }
+  .steps li.done b::after { content:" ✓"; color:var(--accent); }
+  .hint { font-size:16px; line-height:1.4; margin:0; min-height:2.8em; }
+  .verdict b { font-family:var(--mono); font-size:12px; letter-spacing:.1em; text-transform:uppercase; display:block; margin-bottom:2px; }
 </style>
 </head>
 <body>
@@ -131,12 +141,21 @@
 </header>
 
 <main>
+  <section aria-label="Steps">
+    <ol class="steps">
+      <li id="step1" class="now"><b>1</b>Wired phones in</li>
+      <li id="step2"><b>2</b>Earbud on the mic</li>
+      <li id="step3"><b>3</b>Test · keep still</li>
+    </ol>
+  </section>
+  <p class="hint" id="status" aria-live="polite">Plug in wired headphones and press Start. Not the speaker, not AirPods.</p>
+
   <section class="screen" aria-live="polite">
-    <div class="row"><span>Median · mic → ear</span><span id="count"></span></div>
+    <div class="row"><span>Delay · mic → ear</span><span id="count"></span></div>
     <div class="big" id="median"><b class="dim">--.-</b><small>MS</small></div>
     <div class="progress" id="progress" hidden><div id="progressBar"></div></div>
     <div class="pings" id="chips" role="img" aria-label="No measurements yet"></div>
-    <div class="foot" id="range"><span>Mic → browser → headphones</span></div>
+    <div class="foot" id="range"><span>How late you hear yourself</span></div>
   </section>
 
   <section>
@@ -151,30 +170,8 @@
     <div id="gainRow" hidden>
       <div class="lbl" style="margin-top:14px">Your voice in headphones</div>
       <input id="gain" type="range" min="0" max="1.5" step="0.01" value="0.8" aria-label="Your voice in headphones">
-      <p class="note">Sing and listen. This is your voice with nothing added except the delay: the harmoniser starts from here.</p>
     </div>
-    <p class="status" id="status" style="margin-top:10px">Plug in wired headphones, then press Start.</p>
   </section>
-
-  <div class="warn"><b>Wired headphones only</b>In Monitor the speaker will feed back into the mic, and Bluetooth adds far too much delay. Turn off Silent mode if you hear nothing.</div>
-
-  <details id="howTo" open>
-    <summary>How to run the test</summary>
-    <div class="body">
-      <ol>
-        <li>Wired headphones in. Press Start.</li>
-        <li>Make a loopback, so the headphones play into the mic:
-          <ul>
-            <li>EarPods / headset with a mic: hold one earbud right against the little mic on the cable.</li>
-            <li>Headphones without a mic: hold an earbud against the phone's bottom mic.</li>
-            <li>Audio interface: patch its output into its input.</li>
-          </ul>
-        </li>
-        <li>Volume up. Press Test and keep still for about 10 seconds (20 pings).</li>
-      </ol>
-      <p class="note">Under 12 ms feels close to instant; 12–25 ms is noticeable but usually workable; over 25 ms most singers find distracting.</p>
-    </div>
-  </details>
 
   <details>
     <summary>Device details</summary>
@@ -262,7 +259,7 @@ async function start() {
     $("startBtn").hidden = true;
     $("offBtn").hidden = $("monitorBtn").hidden = $("testBtn").hidden = false;
     $("engineTag").textContent = engine.kind + " · " + Math.round(ctx.sampleRate / 1000) + "k";
-    setStatus("Ready. Make a loopback, then press Test, or Mon to hear yourself.");
+    showStep();
     showDetails();
     setInterval(showDetails, 1000);
   } catch (err) {
@@ -317,7 +314,6 @@ function setMode(next) {
   mode = next;
   if (next === "test") {
     latencies = []; missed = 0; order = [];
-    $("howTo").open = false;
   }
   engine.send({ mode: next, reset: next === "test" });
   $("offBtn").setAttribute("aria-pressed", String(next === "off"));
@@ -325,10 +321,8 @@ function setMode(next) {
   $("testBtn").setAttribute("aria-pressed", String(next === "test"));
   $("led").classList.toggle("on", next !== "off");
   $("gainRow").hidden = next !== "monitor";
-  setStatus(next === "test" ? "Listening for pings… keep still."
-    : next === "monitor" ? "Monitoring: you should hear yourself."
-    : "Ready.");
   renderResults();
+  showStep();
 }
 
 function median(sorted) {
@@ -358,11 +352,10 @@ function renderResults() {
   renderPings();
 
   if (!latencies.length) {
-    $("median").innerHTML = "<b class="dim">--.-</b><small>MS</small>";
+    $("median").innerHTML = '<b class="dim">--.-</b><small>MS</small>';
     $("range").innerHTML = "<span>" + (mode === "test" ? "Listening…" : "Mic → browser → headphones") + "</span>";
     $("marker").hidden = true;
-    $("verdict").textContent = mode !== "test" && missed
-      ? "Nothing came back. Turn the volume up and hold the earbud closer to the mic." : "";
+    $("verdict").textContent = "";
     return;
   }
   const s = [...latencies].sort((a, b) => a - b);
@@ -371,9 +364,9 @@ function renderResults() {
   $("range").innerHTML = `<span>MIN ${s[0].toFixed(1)}</span><span>MAX ${s[s.length - 1].toFixed(1)}</span><span>MISS ${missed}</span>`;
   $("marker").hidden = false;
   $("marker").style.left = Math.min(100, 100 * med / 40) + "%";
-  $("verdict").textContent = med < 12 ? "Feels close to instant. Good enough to sing with."
-    : med < 25 ? "Noticeable to most singers, but usually workable."
-    : "Most singers find this distracting. Try another browser or an audio interface.";
+  $("verdict").innerHTML = med < 12 ? "<b>Stage ready</b>Feels instant. Sing away."
+    : med < 25 ? "<b>Usable</b>A slight lag you might notice. Fine for most songs."
+    : "<b>Too slow</b>You'll hear yourself late, like an echo. Try another browser, or an audio interface.";
 }
 
 function detailLines() {
@@ -406,6 +399,22 @@ async function copyResults() {
     prompt("Copy these results:", text);
   }
   setTimeout(() => ($("copyBtn").textContent = "Copy log"), 1500);
+}
+
+// Light up the step the performer is on, with one line of help for it.
+function showStep() {
+  const done = latencies.length + missed >= PINGS || (mode !== "test" && latencies.length > 0);
+  const allMissed = mode !== "test" && missed > 0 && latencies.length === 0;
+  let now = 2, hint = "Hold an earbud against the mic: the one on the headphone cable, or the phone's bottom mic. Then press Test.";
+  if (mode === "test") { now = 3; hint = "Volume up. Keep still for about 10 seconds…"; }
+  else if (mode === "monitor") { now = 0; hint = "You're hearing yourself with no effects. If this feels fine to sing with, Hamoru will too."; }
+  else if (allMissed) { now = 2; hint = "Nothing came back. Turn the volume up, hold the earbud closer to the mic, and press Test again."; }
+  else if (done) { now = 4; hint = "Done. Press Test to run it again, or Mon to hear yourself."; }
+  ["step1", "step2", "step3"].forEach((id, i) => {
+    $(id).className = i + 1 === now ? "now" : i + 1 < now || done ? "done" : "";
+  });
+  if (mode === "monitor") $("step1").className = "done";
+  setStatus(hint);
 }
 
 function setStatus(t) { $("status").textContent = t; }

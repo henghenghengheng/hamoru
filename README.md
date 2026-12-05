@@ -52,4 +52,4 @@ it's experimental and adds a little delay.
 
 The latency detector and the loop engine have tests that run in Node:
 
-    node --test tests/latency-meter.test.js tests/loop-core.test.js tests/auto-level.test.js tests/note-follow.test.js tests/harmony-dsp.test.js
+    node --test tests/latency-meter.test.js tests/loop-core.test.js tests/auto-level.test.js tests/note-follow.test.js tests/harmony-dsp.test.js tests/chord-guess.test.js

@@ -195,6 +195,7 @@
     <label class="screen disp"><span class="lbl">Mode</span><b id="modeDisp">SNAP</b>
       <select id="mode" aria-label="Harmony mode">
         <option value="snap">Snap to key (follows your pitch)</option>
+        <option value="chord">Chord (guesses chords for your melody)</option>
         <option value="fixed">Fixed intervals (no pitch tracking)</option>
       </select>
     </label>
@@ -283,6 +284,7 @@
         <tr><td>4</td><td>+ an octave above</td></tr>
         <tr><td>5</td><td>+ a 6th above (full choir)</td></tr>
       </table>
+      <p>In <b>CHORD</b> mode the keys change to Above · Below · Bass · Low · High: notes of the guessed chord instead of fixed intervals.</p>
       <ul>
         <li>Hold the fingers still for a moment: a change counts once it's held for about 0.15 s, so a wobble won't flicker the harmony.</li>
         <li>The hand on the <b>right of the screen</b> counts. With only one hand in view, that hand counts.</li>
@@ -295,6 +297,7 @@
       <dl>
         <dt>KEY · SCALE</dt><dd>The key of your song, major or minor. Tap a display to change it.</dd>
         <dt>MODE · SNAP</dt><dd>Harmonies follow the note you sing and stay in the key, like a backing choir. Best for melodies.</dd>
+        <dt>MODE · CHORD</dt><dd>Hamoru guesses the chord that fits your melody, like a pianist accompanying you, and the voices sing notes of that chord around you. It keeps a chord while your notes fit it and changes when you hold a note that doesn't, so quick passing notes don't jolt the harmony. It favours common chords and natural moves (like V going to I). The guessed chord shows on the camera view. Fingers: 1 = chord note above you, 2 = chord note below, 3 = bass, 4 = another below, 5 = another above.</dd>
         <dt>MODE · FIXED</dt><dd>Each voice is always the same distance from your voice (major 3rd, 5th, octaves, major 6th), whatever the key. Use it for chant-like or out-of-key singing.</dd>
         <dt>MIC</dt><dd>Which microphone you sing into. On Auto the phone decides: with AirPods in, it uses the AirPods' mic, which can sound thin. Choose <b>iPhone Microphone</b> to sing into the phone while still listening on your earbuds. The list fills in after Start, and your choice is remembered.</dd>
         <dt>VOICE</dt><dd><b>Natural</b> (default) keeps the character of your voice in the harmonies: higher voices don't turn into chipmunks and the low voice doesn't turn into a giant. <b>Classic</b> is the older, simpler sound: a few milliseconds quicker, but more artificial. Your choice is remembered.</dd>
@@ -372,6 +375,7 @@
 
 <script src="mic-select.js"></script>
 <script src="note-follow.js"></script>
+<script src="chord-guess.js"></script>
 <script type="module">
 
 // ---------- Pitch-shifting harmoniser (AudioWorklet) ----------
@@ -736,7 +740,25 @@ let recorder = null, chunks = [];
 let micStream = null, micSrc = null, engineIn = null, inGain = null, recDry = null;
 const autoLevel = new AutoLevel();
 const follow = new NoteFollow();
-["key", "scale"].forEach((id) => $(id).addEventListener("change", () => follow.reset()));
+const chords = new ChordGuess();
+["key", "scale"].forEach((id) => $(id).addEventListener("change", () => { follow.reset(); chords.reset(); }));
+// Chord mode: fingers add chord notes around the melody instead of fixed scale steps.
+const CHORD_VOICES = [
+  { name: "chord above", key: "Above", lvl: 1 },
+  { name: "chord below", key: "Below", lvl: 0.9 },
+  { name: "bass",        key: "Bass",  lvl: 0.85 },
+  { name: "low",         key: "Low",   lvl: 0.85 },
+  { name: "high",        key: "High",  lvl: 0.75 }
+];
+const VOICE_KEYS = ["3rd ↑", "5th ↑", "8ve ↓", "8ve ↑", "6th ↑"];
+function labelVoices() {
+  const chord = $("mode").value === "chord";
+  document.querySelectorAll(".voice").forEach((el, i) => {
+    el.lastChild.textContent = chord ? CHORD_VOICES[i].key : VOICE_KEYS[i];
+  });
+}
+$("mode").addEventListener("change", labelVoices);
+labelVoices();
 const timeBuf = new Float32Array(2048);
 
 $("startBtn").addEventListener("click", start);
@@ -805,7 +827,7 @@ document.querySelectorAll(".knob").forEach((k) => {
 const SHOW = {
   key: () => NOTE_NAMES[+$("key").value],
   scale: () => $("scale").value === "major" ? "MAJ" : "MIN",
-  mode: () => $("mode").value === "snap" ? "SNAP" : "FIXED",
+  mode: () => $("mode").value.toUpperCase(),
   algo: () => $("algo").value === "psola" ? "NATURAL" : "CLASSIC"
 };
 try { const a = localStorage.getItem("hamoru.algo"); if (a === "psola" || a === "classic") $("algo").value = a; } catch (e) {}
@@ -1020,26 +1042,40 @@ function frame(now) {
   const level = +$("level").value * leftLevel;
   const active = Math.min(stable, 5);
   const perVoice = active ? level * 0.85 / Math.sqrt(active) : 0;
-  if (loop.frame % 2 === 0 && mode === "snap") follow.update(hz > 0 ? lastMidi : null, root, scale);
+  if (loop.frame % 2 === 0 && mode !== "fixed") {
+    follow.update(hz > 0 ? lastMidi : null, root, scale);
+    if (mode === "chord") {
+      const held = follow.idx !== null && hz > 0 ? scaleNoteAt(follow.idx, root, scale) : null;
+      chords.update(held, now / 1000, root, $("scale").value);
+    }
+  }
+  let chordNotes = null;
+  if (mode === "chord" && follow.idx !== null && chords.chord) {
+    const pcs = chords.pcs();
+    chordNotes = chordVoicing(scaleNoteAt(follow.idx, root, scale), pcs, pcs[0]);
+  }
   const msg = VOICES.map((v, i) => {
-    let semi = v.semi;
+    let semi = v.semi, lvl = v.lvl;
     if (mode === "snap" && follow.idx !== null) semi = follow.shift(v.steps, root, scale);
-    return { semi, gain: i < active ? perVoice * v.lvl : 0, pan: v.pan };
+    if (mode === "chord") { lvl = CHORD_VOICES[i].lvl; if (chordNotes) semi = chordNotes[i] - follow.centre; }
+    return { semi, gain: i < active ? perVoice * lvl : 0, pan: v.pan };
   });
   // The Natural engine cuts grains one vocal-cord cycle long, so it needs the sung pitch.
   node.port.postMessage(loop.frame % 2 === 0 ? { voices: msg, f0: hz } : { voices: msg });
   showVoices(active);
 
   // Overlay.
-  const names = VOICES.slice(0, active).map((v) => v.name).join(" · ") || "harmonies off";
+  const names = (mode === "chord" ? CHORD_VOICES : VOICES).slice(0, active).map((v) => v.name).join(" · ") || "harmonies off";
   const MONO = '"IBM Plex Mono", ui-monospace, Menlo, monospace';
   g.fillStyle = "rgba(11,11,11,.72)";
   g.fillRect(12, 12, w - 24, 56);
   g.fillStyle = "#FF5A1F"; g.font = "600 34px " + MONO; g.fillText(String(active), 26, 52);
   g.fillStyle = "#F2F2EE"; g.font = "500 17px " + MONO; g.fillText(names.toUpperCase(), 64, 47);
   if (lastMidi !== null && hz > 0) {
-    g.fillStyle = "rgba(11,11,11,.72)"; g.fillRect(12, h - 52, 150, 40);
-    g.fillStyle = "#F2F2EE"; g.font = "500 18px " + MONO; g.fillText("♪ " + midiName(lastMidi), 24, h - 25);
+    const tag = "♪ " + midiName(lastMidi) + (mode === "chord" && chords.chord ? "  " + chords.label().split(" ")[0] : "");
+    g.font = "500 18px " + MONO;
+    g.fillStyle = "rgba(11,11,11,.72)"; g.fillRect(12, h - 52, Math.max(150, g.measureText(tag).width + 26), 40);
+    g.fillStyle = "#F2F2EE"; g.fillText(tag, 24, h - 25);
   }
   if (recorder && recorder.state === "recording") {
     g.fillStyle = "#FF5A1F"; g.beginPath(); g.arc(w - 30, 40, 9, 0, Math.PI * 2); g.fill();
@@ -1048,6 +1084,7 @@ function frame(now) {
   statusEl.textContent =
     "Fingers: " + count + " (active " + active + ")\n" +
     "Sung note: " + (hz > 0 ? midiName(lastMidi) + " (" + hz.toFixed(1) + " Hz)" : "—") + "\n" +
+    (mode === "chord" ? "Chord: " + chords.label() + "\n" : "") +
     "Mic boost: " + (autoLevel.db >= 0 ? "+" : "") + autoLevel.db.toFixed(0) + " dB · level " +
       (loop.peak > 0 ? Math.max(-60, 20 * Math.log10(loop.peak)).toFixed(0) + " dB" : "—") + "\n" +
     (speakerOn() ? "Speaker mode · echo cancel " + echoState() + "\n" : "") +

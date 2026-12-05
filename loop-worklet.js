@@ -12,11 +12,19 @@
 // L frames later (L = round-trip latency). So input arriving at frame t is
 // written at loop position (t − L): recordings land on the beat they were sung to.
 //
+// Auto-align: the latency figure is never perfect (wireless earbuds drift, Speaker mode only
+// has the browser's guess). After each new take we find where the notes start and compare
+// them with the 8th-note grid. If they sit consistently early or late, the whole take is off
+// by a fixed delay: the bank's read point is shifted to put it back on the beat (lossless,
+// the loop is circular), and half that amount is added to the latency for the next takes.
+// It only acts when the onsets agree with each other; legato singing or free rhythm is left alone.
+//
 // One `t` counter drives input and output in the same process() call, so timing is
 // sample-exact. Runs in an AudioWorklet, or under a ScriptProcessor, or in Node for tests.
 
 const EMPTY = "empty", ARMED = "armed", REC = "rec", PLAY = "play", MUTE = "mute", DUB = "dub";
 const BANKS = 4;
+const XFADE = 256;   // frames to crossfade when a bank's read point moves
 
 class LoopCore {
   constructor(sampleRate, emit = () => {}) {
@@ -29,12 +37,15 @@ class LoopCore {
     this.loopGain = 1;
     this.clickGain = 0.5;
     this.clickOn = true;
+    this.autoAlign = true;
+    this.hop = Math.max(16, Math.round(sampleRate / 375));   // ~2.7 ms energy frames for onsets
     this.clickPhase = 0; this.clickLeft = 0; this.clickFreq = 0;
     this.reportEvery = Math.round(sampleRate / 30);
     this.sinceReport = 0;
     this.banks = [];
     for (let i = 0; i < BANKS; i++) {
-      this.banks.push({ state: EMPTY, buf: null, undo: null, hasUndo: false, recStart: 0, gain: 0, peak: 0 });
+      this.banks.push({ state: EMPTY, buf: null, undo: null, hasUndo: false, recStart: 0, gain: 0, peak: 0,
+                        shift: 0, undoShift: 0, prevShift: 0, xfade: 0, env: null });
     }
     this.setTempo(100, 2);
   }
@@ -47,7 +58,7 @@ class LoopCore {
     this.beatLen = Math.round(this.sr * 60 / this.bpm);
     this.barLen = this.beatLen * 4;
     this.len = this.barLen * this.bars;
-    for (const b of this.banks) { b.buf = null; b.undo = null; b.hasUndo = false; }
+    for (const b of this.banks) { b.buf = null; b.undo = null; b.env = null; b.hasUndo = false; b.shift = b.undoShift = 0; }
     return true;
   }
 
@@ -57,10 +68,67 @@ class LoopCore {
   nextBar() { return Math.ceil(this.t / this.barLen) * this.barLen; }
 
   alloc(b) {
-    if (!b.buf || b.buf.length !== this.len) { b.buf = new Float32Array(this.len); b.undo = new Float32Array(this.len); }
+    if (!b.buf || b.buf.length !== this.len) {
+      b.buf = new Float32Array(this.len); b.undo = new Float32Array(this.len);
+      b.env = new Float32Array(Math.ceil(this.len / this.hop) + 1);
+    }
   }
 
-  saveUndo(b) { b.undo.set(b.buf); b.hasUndo = true; }
+  saveUndo(b) { b.undo.set(b.buf); b.undoShift = b.shift; b.hasUndo = true; }
+
+  // Move where a bank is read from, with a short crossfade so it doesn't click.
+  setShift(b, s) {
+    b.prevShift = b.shift;
+    b.shift = ((Math.round(s) % this.len) + this.len) % this.len;
+    b.xfade = XFADE;
+  }
+
+  // After a take: how far off the beat do its note starts sit? Returns frames
+  // (positive = late) or null if the take doesn't say clearly.
+  findOffset(b) {
+    const hop = this.hop, env = b.env, H = Math.ceil(this.len / hop);
+    const le = new Float32Array(H);
+    let max = -Infinity;
+    for (let h = 0; h < H; h++) { le[h] = 10 * Math.log10(env[h] / hop + 1e-10); if (le[h] > max) max = le[h]; }
+    const floor = Math.max(max - 30, -55);                 // ignore the noise floor
+    const W = 4, rise = new Float32Array(H);
+    for (let h = W; h < H; h++) rise[h] = le[h] > floor ? le[h] - le[h - W] : 0;
+    const P = this.beatLen / 2;                            // 8th-note grid
+    const near = 6, minGap = Math.round(0.08 * this.sr / hop);
+    let sx = 0, sy = 0, sw = 0, n = 0;
+    for (let h = W; h < H; h++) {
+      const r = rise[h];
+      if (r < 6) continue;                                 // needs a clear jump in level
+      let peak = true;
+      for (let j = 1; j <= near && peak; j++) {
+        if (h - j >= 0 && rise[h - j] >= r) peak = false;
+        if (h + j < H && rise[h + j] > r) peak = false;
+      }
+      if (!peak) continue;
+      const pos = (h - W / 2 + 0.5) * hop;                 // middle of the steepest rise
+      const ph = 2 * Math.PI * ((pos % P) / P);
+      const w = Math.min(r, 30);
+      sx += w * Math.cos(ph); sy += w * Math.sin(ph); sw += w; n++;
+      h += minGap;
+    }
+    if (n < 4) return null;
+    if (Math.hypot(sx, sy) / sw < 0.6) return null;      // note starts don't agree
+    const d = Math.atan2(sy, sx) / (2 * Math.PI) * P;      // −P/2 … P/2
+    const cap = Math.min(0.1 * this.sr, 0.3 * P);
+    if (Math.abs(d) > cap) return null;                    // too far to trust (could be a whole 8th off)
+    return d;
+  }
+
+  align(i, b) {
+    const d = this.autoAlign ? this.findOffset(b) : null;
+    const ms = d === null ? null : d * 1000 / this.sr;
+    if (ms !== null && Math.abs(ms) >= 6) {
+      this.setShift(b, d);
+      this.latency = Math.max(0, Math.round(this.latency + d / 2));
+    }
+    this.emit({ type: "align", bank: i, offsetMs: ms === null ? null : Math.round(ms),
+                applied: ms !== null && Math.abs(ms) >= 6, latencyMs: this.latency * 1000 / this.sr });
+  }
 
   // UI → engine. `tap` is the one button per bank; `action` picks what it does.
   message(m) {
@@ -70,6 +138,7 @@ class LoopCore {
     if (m.loopGain !== undefined) this.loopGain = m.loopGain;
     if (m.clickGain !== undefined) this.clickGain = m.clickGain;
     if (m.clickOn !== undefined) this.clickOn = m.clickOn;
+    if (m.autoAlign !== undefined) this.autoAlign = m.autoAlign;
     if (m.cmd === "play") this.play();
     if (m.cmd === "stop") this.stop();
     if (m.cmd === "tap") this.tap(m.bank, m.action || "auto");
@@ -96,13 +165,14 @@ class LoopCore {
     const b = this.banks[i];
     if (!b) return;
     if (action === "clear") {
-      if (b.state !== EMPTY && b.buf) { this.saveUndo(b); b.buf.fill(0); }
+      if (b.state !== EMPTY && b.buf) { this.saveUndo(b); b.buf.fill(0); b.shift = 0; }
       b.state = EMPTY;
       return;
     }
     if (action === "undo") {
       if (!b.hasUndo || b.state === REC || b.state === ARMED) return;
       const tmp = b.buf; b.buf = b.undo; b.undo = tmp;   // undo again = redo
+      const s = b.shift; b.shift = b.undoShift; b.undoShift = s; b.xfade = 0;
       const silent = !b.buf.some((x) => x !== 0);
       b.state = silent ? EMPTY : (b.state === EMPTY ? PLAY : b.state === DUB ? PLAY : b.state);
       return;
@@ -156,19 +226,23 @@ class LoopCore {
           const b = this.banks[i];
           if (b.state === ARMED && t >= b.recStart) {
             if (b.buf.some((v) => v !== 0)) this.saveUndo(b);
-            b.buf.fill(0);
+            b.buf.fill(0); b.env.fill(0);
+            b.shift = 0; b.xfade = 0;
             b.state = REC;
           }
           let audible = false;
           if (b.state === REC) {
             const k = t - b.recStart - L;                 // how far into the take, latency-corrected
-            if (k >= 0 && k < len) b.buf[(b.recStart + k) % len] = x;
+            if (k >= 0 && k < len) {
+              b.buf[(b.recStart + k) % len] = x;
+              b.env[(k / this.hop) | 0] += x * x;
+            }
             audible = t >= b.recStart + len;              // loop comes round: start hearing it
-            if (k >= len - 1) b.state = PLAY;
+            if (k >= len - 1) { b.state = PLAY; this.align(i, b); }
           } else if (b.state === DUB) {
             if (t - L >= 0) {
               const w = ((t - L) % len + len) % len;
-              b.buf[w] += x;
+              b.buf[(w + b.shift) % len] += x;
             }
             audible = true;
           } else if (b.state === PLAY) {
@@ -178,7 +252,13 @@ class LoopCore {
           const target = audible && t >= 0 ? 1 : 0;
           b.gain += (target - b.gain) * 0.004;
           if (b.gain > 1e-4 && b.buf) {
-            const v = b.buf[p] * b.gain;
+            let v = b.buf[(p + b.shift) % len];
+            if (b.xfade > 0) {
+              const f = b.xfade / XFADE;
+              v = v * (1 - f) + b.buf[(p + b.prevShift) % len] * f;
+              b.xfade--;
+            }
+            v *= b.gain;
             y += v * this.loopGain;
             const a = v < 0 ? -v : v;
             if (a > b.peak) b.peak = a;

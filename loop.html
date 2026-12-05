@@ -282,6 +282,7 @@
         <li><b>Tempo and Bars are locked</b> once any bank has a loop. Clear all four to change them.</li>
         <li><b>■ Stop</b> stops everything and goes back to bar 1. <b>▶ Play</b> starts all your loops again.</li>
         <li><b>Lat</b> (top right of the screen) is the headphone delay. Run the latency test once with the headphones you're using, and your recordings will line up with the beat. Wired EarPods are tightest; wireless earbuds work too.</li>
+        <li><b>Auto-align.</b> After each new loop, Huí checks where your notes start. If they all sit a little early or late (the delay figure was off), it slides the loop onto the beat and remembers the difference for your next takes. It only steps in when your notes agree with each other, so held notes and free rhythms are left as you sang them. Undo takes back the whole loop.</li>
         <li>Knobs: <b>Loops</b> is the level of everything recorded, <b>Voice</b> is how loud you hear yourself live, <b>Click</b> is the metronome. Drag up or down to turn.</li>
         <li><b>Speaker mode</b> is for playing out loud with no headphones. It turns on the phone's echo cancellation (as video calls do), so the loops coming out of the speaker don't get recorded again when you add a layer. Your live voice isn't played back (the Voice knob greys out). It's an experiment: timing is a guess rather than measured, and loud loops can chop your voice. Turn it on before Start; switching mid-song can crackle. Your choice is remembered.</li>
         <li>Loops live only in this page. Reloading or leaving clears them.</li>
@@ -367,17 +368,49 @@ function showSpeaker() {
   if (!engine) hint(speakerOn() ? "Speaker mode: press Start. Keep the volume moderate." : "Put on headphones and press Start.");
 }
 // Headphones: the latency test's result. Speaker: that test can't run with echo cancellation
-// on (it cancels its own pings), so use the browser's estimate.
+// on (it cancels its own pings), so use the browser's estimate. On top of either goes what
+// auto-align has learned from your takes, kept per setup and dropped if the base changes
+// (a new latency test, or different headphones changing the estimate).
+const TRIM_KEY = "hui.latTrim";
+let latBase = 0;
+const latMode = () => (speakerOn() ? "speaker" : "phones");
+function loadTrim() {
+  try { const t = JSON.parse(localStorage.getItem(TRIM_KEY) || "{}")[latMode()]; return t && t.base === latBase ? t.trim : 0; }
+  catch (e) { return 0; }
+}
+function saveTrim(trim) {
+  try {
+    const all = JSON.parse(localStorage.getItem(TRIM_KEY) || "{}");
+    all[latMode()] = { base: latBase, trim: Math.round(trim) };
+    localStorage.setItem(TRIM_KEY, JSON.stringify(all));
+  } catch (e) {}
+}
+function showLat(trim) {
+  const saved = parseFloat(localStorage.getItem("hamoru.latencyMs"));
+  const measured = !speakerOn() && isFinite(saved);
+  $("latInfo").textContent = (measured ? "Lat " : "Lat ~") + Math.round(latBase + trim) + " ms" +
+    (speakerOn() ? " · speaker" : measured ? "" : " · test ›");
+}
 function applyLatency() {
   if (!engine) return;
   const saved = parseFloat(localStorage.getItem("hamoru.latencyMs"));
   const est = Math.round(((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 2000);
-  let lat, label;
-  if (speakerOn()) { lat = est; label = "Lat ~" + est + " ms · speaker"; }
-  else if (isFinite(saved)) { lat = saved; label = "Lat " + saved + " ms"; }
-  else { lat = est; label = "Lat ~" + est + " ms · test ›"; }
-  $("latInfo").textContent = label;
-  engine.send({ latencyMs: lat });
+  latBase = !speakerOn() && isFinite(saved) ? saved : est;
+  const trim = loadTrim();
+  showLat(trim);
+  engine.send({ latencyMs: Math.max(0, latBase + trim) });
+}
+// A note in the hint line for a few seconds after a take is nudged.
+let note = "", noteUntil = 0;
+function onAlign(m) {
+  if (!m.applied) return;
+  const ms = Math.abs(m.offsetMs);
+  note = BANK_NAMES[m.bank] + " was " + ms + " ms " + (m.offsetMs > 0 ? "late" : "early") + ": moved onto the beat.";
+  noteUntil = performance.now() + 4000;
+  setTimeout(render, 4100);
+  const trim = m.latencyMs - latBase;
+  saveTrim(trim);
+  showLat(trim);
 }
 $("speaker").addEventListener("change", async () => {
   try { localStorage.setItem(SPEAKER_KEY, speakerOn() ? "1" : "0"); } catch (e) {}
@@ -491,6 +524,7 @@ async function makeEngine(ctx, onMessage) {
 }
 
 function onEngineMessage(m) {
+  if (m.type === "align") { onAlign(m); return; }
   if (m.type !== "state") return;
   st = m;
   if (!render.queued) { render.queued = true; requestAnimationFrame(() => { render.queued = false; render(); }); }
@@ -543,6 +577,7 @@ function render() {
   if (action === "dub") h = "Tap a bank to sing on top of it. Tap it again to stop.";
   else if (action === "undo") h = "Tap a bank to undo its last take.";
   else if (action === "clear") h = "Tap a bank to empty it.";
+  else if (note && performance.now() < noteUntil) h = note;
   else if (counting) h = "Count-in… recording starts on bar 1.";
   else if (s.includes("rec")) h = "Recording " + BANK_NAMES[s.indexOf("rec")] + ". It stops by itself when the loop comes round.";
   else if (s.includes("armed")) h = "Recording " + BANK_NAMES[s.indexOf("armed")] + " from the next bar.";

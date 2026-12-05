@@ -146,3 +146,91 @@ test("output never exceeds ±1 with four loud loops stacked", () => {
   const out = run(c, 16000 * 3, () => 0.9);
   assert.ok(out.every((v) => v <= 1 && v >= -1));
 });
+
+// ---------- Auto-align ----------
+// A sung-ish note: 25 ms swell into a decaying 220 Hz tone, starting at frame `at`.
+function noteAt(starts) {
+  return (t) => {
+    for (const s of starts) {
+      const k = t - s;
+      if (k >= 0 && k < 0.25 * SR) {
+        const env = Math.min(1, k / (0.025 * SR)) * Math.exp(-k / (0.15 * SR));
+        return 0.5 * env * Math.sin(2 * Math.PI * 220 * k / SR);
+      }
+    }
+    return 0;
+  };
+}
+function recordTake(c, inputAt) {
+  const msgs = [];
+  c.emit = (m) => { if (m.type === "align") msgs.push(m); };
+  c.message({ cmd: "tap", bank: 0 });
+  run(c, 16000 + 16000 + 200, inputAt);   // count-in + one bar + a little
+  return msgs;
+}
+
+test("auto-align: a take sung consistently 40 ms late is pulled back onto the beat", () => {
+  const c = make(0);
+  const late = 0.04 * SR;                 // 320 frames
+  const grid = [0, 2000, 4000, 6000, 8000, 10000, 12000, 14000].map((g) => g + late);
+  const msgs = recordTake(c, noteAt(grid));
+  assert.strictEqual(msgs.length, 1);
+  assert.ok(msgs[0].applied, JSON.stringify(msgs[0]));
+  assert.ok(Math.abs(msgs[0].offsetMs - 40) <= 8, "offset " + msgs[0].offsetMs);
+  assert.ok(Math.abs(c.banks[0].shift - late) <= 64);
+  // Half the error is learned for the next take.
+  assert.ok(Math.abs(c.latency - late / 2) <= 32, "latency " + c.latency);
+});
+
+test("auto-align: a take sung early is pushed later", () => {
+  const c = make(0);
+  const early = 0.03 * SR;
+  const grid = [4000, 6000, 8000, 10000, 12000, 14000, 16000 - 240].map((g) => g - early).concat([2000 - early]);
+  const msgs = recordTake(c, noteAt(grid));
+  assert.ok(msgs[0].applied);
+  assert.ok(Math.abs(msgs[0].offsetMs + 30) <= 8, "offset " + msgs[0].offsetMs);
+});
+
+test("auto-align: a take already on the beat is left alone", () => {
+  const c = make(0);
+  const msgs = recordTake(c, noteAt([0, 4000, 6000, 8000, 12000, 14000]));
+  assert.strictEqual(msgs[0].applied, false);
+  assert.strictEqual(c.banks[0].shift, 0);
+});
+
+test("auto-align: notes scattered off the grid are left alone", () => {
+  const c = make(0);
+  const msgs = recordTake(c, noteAt([300, 2900, 4600, 7700, 9100, 12500, 15100]));
+  assert.strictEqual(msgs[0].applied, false);
+  assert.strictEqual(c.banks[0].shift, 0);
+});
+
+test("auto-align: one long held note is left alone", () => {
+  const c = make(0);
+  const msgs = recordTake(c, (t) => (t >= 500 ? 0.3 * Math.sin(2 * Math.PI * 220 * t / SR) : 0));
+  assert.strictEqual(msgs[0].applied, false);
+});
+
+test("auto-align: playback puts the late notes on the beat; undo/redo keep their own alignment", () => {
+  const c = make(0);
+  const late = 0.04 * SR;
+  c.message({ autoAlign: true });
+  recordTake(c, noteAt([0, 2000, 4000, 6000, 8000, 10000, 12000, 14000].map((g) => g + late)));
+  run(c, 16000 - (c.t % 16000));          // to the next loop start
+  const out = run(c, 16000);
+  const firstLoud = out.findIndex((v) => Math.abs(v) > 0.05);
+  assert.ok(firstLoud < 120, "first note at " + firstLoud + " (was " + late + " late)");
+  const shifted = c.banks[0].shift;
+  c.message({ cmd: "tap", bank: 0, action: "clear" });
+  assert.strictEqual(c.banks[0].shift, 0);
+  c.message({ cmd: "tap", bank: 0, action: "undo" });
+  assert.strictEqual(c.banks[0].shift, shifted);
+});
+
+test("auto-align can be switched off", () => {
+  const c = make(0);
+  c.message({ autoAlign: false });
+  const msgs = recordTake(c, noteAt([0, 2000, 4000, 6000, 8000, 10000, 12000, 14000].map((g) => g + 320)));
+  assert.strictEqual(msgs[0].applied, false);
+  assert.strictEqual(c.banks[0].shift, 0);
+});

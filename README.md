@@ -29,7 +29,8 @@ it's experimental and adds a little delay.
   hosted here for now but isn't part of Hamoru or linked from it. Modelled on KORG's loopers.
   All banks share one tempo-locked loop length, with a count-in, a click,
   overdub, undo and clear. Recordings are shifted by the latency the test
-  measured, so they land on the beat.
+  measured, so they land on the beat. It has its own Speaker mode (echo
+  cancellation on, live voice off) for looping out loud without headphones.
 - `desktop.html`: an earlier version for desktop Chrome.
 
 ## Fingers

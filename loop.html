@@ -118,6 +118,16 @@
   .knob.orange-k .rim { background:color-mix(in srgb, var(--accent) 72%, #000); } .knob.orange-k .cap { background:var(--accent); } .knob.orange-k .cap i { background:#FFF; }
   .knob .val { font-family:var(--mono); font-size:11px; color:var(--g6); }
   .knob:focus-within .dial { outline:2px solid var(--accent); outline-offset:-2px; border-radius:50%; }
+  .knob.off { opacity:.35; }
+  .toggle { width:64px; display:flex; flex-direction:column; align-items:center; gap:6px; padding-top:16px; cursor:pointer; }
+  .toggle input { position:absolute; opacity:0; width:1px; height:1px; }
+  .toggle .sw { width:52px; height:52px; border-radius:8px; background:var(--paper); display:grid; place-items:center;
+                box-shadow:inset 0 1px 0 #FFFFFF, 0 2px 0 var(--g3), 0 6px 12px rgba(0,0,0,.18); }
+  .toggle .sw::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--g3); }
+  .toggle input:checked + .sw { background:var(--ink); box-shadow:inset 0 -4px 0 var(--accent), 0 2px 0 #000, 0 6px 12px rgba(0,0,0,.25); }
+  .toggle input:checked + .sw::before { background:var(--accent); box-shadow:0 0 6px var(--accent); }
+  .toggle input:focus-visible + .sw { outline:2px solid var(--accent); outline-offset:2px; }
+  .toggle .lbl { text-align:center; line-height:1.3; }
 
   .dock { position:fixed; left:0; right:0; bottom:0; z-index:3; background:rgba(227,227,223,.94); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
           padding: 12px calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 14px) calc(env(safe-area-inset-left) + 16px); }
@@ -216,6 +226,7 @@
       <span class="lbl">Click</span><span class="val"></span>
       <input id="clickGain" class="sr" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Click level">
     </div>
+    <label class="toggle"><input id="speaker" type="checkbox"><span class="sw" aria-hidden="true"></span><span class="lbl">Speaker<br>mode</span></label>
   </div>
 </main>
 
@@ -237,7 +248,7 @@
     <section>
       <h3>First loop</h3>
       <ol>
-        <li>Put on headphones and press <b>Start</b>.</li>
+        <li>Put on headphones (or turn on <b>Speaker mode</b>) and press <b>Start</b>.</li>
         <li>Set <b>Tempo</b> and <b>Bars</b> (or tap the tempo on <b>Tap</b>).</li>
         <li>Tap <b>A</b>. You get one bar of clicks to count you in, then it records.</li>
         <li>Sing. When the loop comes round, A stops recording by itself and plays.</li>
@@ -272,6 +283,7 @@
         <li><b>■ Stop</b> stops everything and goes back to bar 1. <b>▶ Play</b> starts all your loops again.</li>
         <li><b>Lat</b> (top right of the screen) is the headphone delay. Run the latency test once with the headphones you're using, and your recordings will line up with the beat. Wired EarPods are tightest; wireless earbuds work too.</li>
         <li>Knobs: <b>Loops</b> is the level of everything recorded, <b>Voice</b> is how loud you hear yourself live, <b>Click</b> is the metronome. Drag up or down to turn.</li>
+        <li><b>Speaker mode</b> is for playing out loud with no headphones. It turns on the phone's echo cancellation (as video calls do), so the loops coming out of the speaker don't get recorded again when you add a layer. Your live voice isn't played back (the Voice knob greys out). It's an experiment: timing is a guess rather than measured, and loud loops can chop your voice. Turn it on before Start; switching mid-song can crackle. Your choice is remembered.</li>
         <li>Loops live only in this page. Reloading or leaving clears them.</li>
       </ul>
     </section>
@@ -283,7 +295,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const BANK_NAMES = ["A", "B", "C", "D"];
-let ctx = null, engine = null, stream = null, st = null, action = "auto", taps = [], estLatencyMs = null;
+let ctx = null, engine = null, stream = null, src = null, st = null, action = "auto", taps = [];
 const bankEls = [...document.querySelectorAll(".bank")];
 
 // ---------- Tempo pickers ----------
@@ -324,7 +336,7 @@ document.querySelectorAll(".knob").forEach((k) => {
     cap.style.transform = "rotate(" + (-135 + 270 * v) + "deg)";
     arc.setAttribute("stroke-dasharray", (ARC * v).toFixed(2) + " 245");
     val.textContent = Math.round(v * 100);
-    engine && engine.send({ [k.dataset.input]: +input.value });
+    engine && engine.send({ [k.dataset.input]: knobValue(k.dataset.input) });
   };
   input.addEventListener("input", draw);
   draw();
@@ -338,6 +350,52 @@ document.querySelectorAll(".knob").forEach((k) => {
     input.dispatchEvent(new Event("input"));
   });
 });
+
+// ---------- Speaker mode: echo cancellation on, live voice off ----------
+// With no headphones the speaker would leak the loops back into the mic, and every overdub
+// would re-record them. The phone's echo cancellation (as in video calls) removes what the
+// speaker plays from the mic. Your live voice isn't played back: out loud it would feed back.
+const SPEAKER_KEY = "hui.speaker";
+const speakerOn = () => $("speaker").checked;
+try { $("speaker").checked = localStorage.getItem(SPEAKER_KEY) === "1"; } catch (e) {}
+function knobValue(name) { return name === "monitor" && speakerOn() ? 0 : +$(name).value; }
+function openMic() {
+  return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: speakerOn(), noiseSuppression: false, autoGainControl: false } });
+}
+function showSpeaker() {
+  document.querySelector('.knob[data-input="monitor"]').classList.toggle("off", speakerOn());
+  if (!engine) hint(speakerOn() ? "Speaker mode: press Start. Keep the volume moderate." : "Put on headphones and press Start.");
+}
+// Headphones: the latency test's result. Speaker: that test can't run with echo cancellation
+// on (it cancels its own pings), so use the browser's estimate.
+function applyLatency() {
+  if (!engine) return;
+  const saved = parseFloat(localStorage.getItem("hamoru.latencyMs"));
+  const est = Math.round(((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 2000);
+  let lat, label;
+  if (speakerOn()) { lat = est; label = "Lat ~" + est + " ms · speaker"; }
+  else if (isFinite(saved)) { lat = saved; label = "Lat " + saved + " ms"; }
+  else { lat = est; label = "Lat ~" + est + " ms · test ›"; }
+  $("latInfo").textContent = label;
+  engine.send({ latencyMs: lat });
+}
+$("speaker").addEventListener("change", async () => {
+  try { localStorage.setItem(SPEAKER_KEY, speakerOn() ? "1" : "0"); } catch (e) {}
+  showSpeaker();
+  if (!engine) return;   // used at Start
+  engine.send({ monitor: knobValue("monitor") });
+  applyLatency();
+  // Echo cancellation is fixed when the mic opens, so reopen the mic (the loops keep playing).
+  try {
+    const fresh = await openMic();
+    stream.getTracks().forEach((t) => t.stop());
+    stream = fresh;
+    if (src) src.disconnect();
+    src = ctx.createMediaStreamSource(stream);
+    src.connect(engine.input);
+  } catch (e) { hint("Couldn’t switch the mic: " + (e.message || e)); }
+});
+showSpeaker();
 
 // ---------- Function keys: pick one, then tap a bank ----------
 const ACTION_KEYS = { dub: "dubKey", undo: "undoKey", clear: "clearKey" };
@@ -373,7 +431,7 @@ async function start() {
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("this page needs to be opened from an https:// address");
     hint("Starting microphone…");
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    stream = await openMic();
     // Safari crackles when the context's rate differs from the mic's: rebuild at the mic's rate.
     const micRate = stream.getAudioTracks()[0]?.getSettings?.().sampleRate;
     if (micRate && micRate !== ctx.sampleRate) {
@@ -387,18 +445,14 @@ async function start() {
     }
     step = "audio engine";
     engine = await makeEngine(ctx, onEngineMessage);
-    const src = ctx.createMediaStreamSource(stream);
+    src = ctx.createMediaStreamSource(stream);
     src.connect(engine.input);
     engine.output.connect(ctx.destination);
-    // Latency: the measured result from the latency test, or the browser's own estimate.
-    const saved = parseFloat(localStorage.getItem("hamoru.latencyMs"));
-    estLatencyMs = isFinite(saved) ? null : Math.round(((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 2000);
-    const lat = isFinite(saved) ? saved : estLatencyMs;
-    $("latInfo").textContent = isFinite(saved) ? "Lat " + saved + " ms" : "Lat ~" + lat + " ms · test ›";
     engine.send({
-      tempo: +$("bpm").value, bars: +$("bars").value, latencyMs: lat, clickOn: $("click").value === "on",
-      monitor: +$("monitor").value, loopGain: +$("loopGain").value, clickGain: +$("clickGain").value
+      tempo: +$("bpm").value, bars: +$("bars").value, clickOn: $("click").value === "on",
+      monitor: knobValue("monitor"), loopGain: +$("loopGain").value, clickGain: +$("clickGain").value
     });
+    applyLatency();
     try { if (navigator.wakeLock) await navigator.wakeLock.request("screen"); } catch (e) {}
     document.addEventListener("visibilitychange", async () => {
       if (document.visibilityState === "visible") {

@@ -292,7 +292,7 @@
         <dt>HARM knob</dt><dd>How loud the harmonies are. Drag up or down on the knob to turn it.</dd>
         <dt>DRY knob</dt><dd>How loud your own voice is in the headphones.</dd>
         <dt>LEFT HAND = LEVEL</dt><dd>When on, raise your left hand to make the harmonies louder and lower it to make them quieter, while your right hand picks the voices.</dd>
-        <dt>Screen readout</dt><dd>Below the camera: fingers counted, the note you're singing, the audio engine, and an estimate of the delay.</dd>
+        <dt>Screen readout</dt><dd>Below the camera: fingers counted, the note you're singing, how much the mic is being boosted, the audio engine, and an estimate of the delay.</dd>
       </dl>
     </section>
 
@@ -324,6 +324,7 @@
         <dt>Camera or mic refused</dt><dd>In Safari, tap <b>aA</b> in the address bar → Website Settings → allow Camera and Microphone, then reload.</dd>
         <dt>Crackles or dropouts</dt><dd>Close other apps and tabs, and turn the HARM knob down a little. Fewer voices is lighter work for the phone.</dd>
         <dt>Fingers miscounted</dt><dd>Add light, move your hand further from your face, and show the palm square-on with fingers spread.</dd>
+        <dt>Too quiet</dt><dd>Hamoru turns a quiet mic up by itself over the first few seconds of singing (see "Mic boost" under the camera). If it's still soft, press the phone's volume-up button while Hamoru is running: with earbuds, iPhone can keep a separate, lower volume while the mic is on.</dd>
         <dt>Voice sounds thin or muffled</dt><dd>With wireless earbuds the phone may be using their mic. Set MIC to iPhone Microphone.</dd>
         <dt>Feels laggy</dt><dd>Wireless earbuds add delay. If it bothers you, switch to wired EarPods: run the latency test to compare.</dd>
         <dt>Harmonies sound wrong</dt><dd>Check KEY and SCALE match the song. If the voices jump around, sing a clearer, steadier tone, or switch MODE to FIXED.</dd>
@@ -583,7 +584,8 @@ const canvas = $("view"), g = canvas.getContext("2d"), video = $("video"), statu
 let audioCtx, node, analyser, engineKind = "", recDest, landmarker, lastVideoTime = -1;
 let stable = 0, candidate = 0, candidateSince = 0, lastMidi = null, leftLevel = 1;
 let recorder = null, chunks = [];
-let micStream = null, micSrc = null, engineIn = null;
+let micStream = null, micSrc = null, engineIn = null, inGain = null;
+const autoLevel = new AutoLevel();
 const timeBuf = new Float32Array(2048);
 
 $("startBtn").addEventListener("click", start);
@@ -645,8 +647,7 @@ const refreshMics = MicChoice.attach($("mic"), {
     micStream = fresh;
     if (micSrc) micSrc.disconnect();
     micSrc = audioCtx.createMediaStreamSource(fresh);
-    micSrc.connect(engineIn);
-    micSrc.connect(analyser);
+    micSrc.connect(inGain);
   },
   show: (label) => {
     $("micDisp").textContent = label || "Auto";
@@ -698,8 +699,11 @@ async function start() {
     engineIn = engine.input;
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 2048;
-    micSrc.connect(engineIn);
-    micSrc.connect(analyser);
+    // Mic → auto level → harmoniser and pitch tracker.
+    inGain = audioCtx.createGain();
+    micSrc.connect(inGain);
+    inGain.connect(engineIn);
+    inGain.connect(analyser);
     refreshMics();
     engine.output.connect(audioCtx.destination);
     recDest = audioCtx.createMediaStreamDestination();
@@ -769,6 +773,10 @@ function loop(now) {
   let hz = loop.lastHz ?? -1;
   if (loop.frame % 2 === 0) {
     analyser.getFloatTimeDomainData(timeBuf);
+    let peak = 0;
+    for (let i = 0; i < timeBuf.length; i++) { const a = Math.abs(timeBuf[i]); if (a > peak) peak = a; }
+    loop.peak = peak;
+    inGain.gain.setTargetAtTime(autoLevel.update(peak), audioCtx.currentTime, 0.05);
     hz = detectPitch(timeBuf, audioCtx.sampleRate);
     loop.lastHz = hz;
     if (hz > 0) lastMidi = 69 + 12 * Math.log2(hz / 440);
@@ -808,6 +816,8 @@ function loop(now) {
   statusEl.textContent =
     "Fingers: " + count + " (active " + active + ")\n" +
     "Sung note: " + (hz > 0 ? midiName(lastMidi) + " (" + hz.toFixed(1) + " Hz)" : "—") + "\n" +
+    "Mic boost: " + (autoLevel.db >= 0 ? "+" : "") + autoLevel.db.toFixed(0) + " dB · level " +
+      (loop.peak > 0 ? Math.max(-60, 20 * Math.log10(loop.peak)).toFixed(0) + " dB" : "—") + "\n" +
     "Engine: " + engineKind + " · " + audioCtx.sampleRate + " Hz\n" +
     "Key: " + NOTE_NAMES[root] + " " + $("scale").value + " · audio latency ≈ " +
     Math.round(((audioCtx.baseLatency || 0) + (audioCtx.outputLatency || 0)) * 1000) + " ms";

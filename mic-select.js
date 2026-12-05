@@ -67,3 +67,35 @@ const MicChoice = {
     return refresh;
   }
 };
+
+// Automatic mic level: like an engineer riding the input fader. With the browser's own
+// processing off (it adds delay), the iPhone mic comes in quiet. Feed this the peak of each
+// block measured AFTER the gain; it returns the gain to use next. Rises slowly (~1 s), backs
+// off fast near clipping, and holds still in silence so the noise floor isn't pumped up.
+class AutoLevel {
+  constructor({ target = 0.5, min = 0.5, max = 16, gate = 0.004 } = {}) {
+    Object.assign(this, { target, min, max, gate });
+    this.gain = 1;
+    this.env = 0; // peak envelope of the raw (un-boosted) mic
+  }
+  update(peak) {
+    const raw = peak / this.gain;
+    if (peak > 0.9) {
+      this.gain = Math.max(this.min, this.gain * 0.7);
+      this.env = Math.max(this.env, raw);
+      return this.gain;
+    }
+    this.env = Math.max(raw, this.env * 0.985);
+    if (this.env < this.gate) return this.gain;
+    const want = Math.min(this.max, Math.max(this.min, this.target / this.env));
+    // Only turn up while someone is actually singing (this block near the recent peak);
+    // otherwise the fading envelope between phrases would slowly boost the room noise.
+    const singing = raw > this.env * 0.5;
+    if (want < this.gain) this.gain += (want - this.gain) * 0.25;
+    else if (singing) this.gain += (want - this.gain) * 0.03;
+    return this.gain;
+  }
+  get db() { return 20 * Math.log10(this.gain); }
+}
+
+if (typeof module !== "undefined") module.exports = { MicChoice, AutoLevel };

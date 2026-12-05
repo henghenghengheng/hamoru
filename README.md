@@ -45,4 +45,4 @@ wireless earbuds work too, with more delay. The phone's speaker feeds back into 
 
 The latency detector and the loop engine have tests that run in Node:
 
-    node --test tests/latency-meter.test.js tests/loop-core.test.js
+    node --test tests/latency-meter.test.js tests/loop-core.test.js tests/auto-level.test.js

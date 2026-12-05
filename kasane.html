@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <link rel="icon" href="kasane-icon.svg" type="image/svg+xml">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Kasane">
 <meta name="theme-color" content="#E3E3DF">
@@ -19,8 +19,8 @@
     --c0:#2D6BFF; --c1:#19A463; --c2:#F2F2EE; --c3:#FF5A1F;
     --mono:"IBM Plex Mono", ui-monospace, Menlo, monospace; --sans:"Inter Tight", -apple-system, system-ui, sans-serif;
   }
-  * { box-sizing:border-box; }
-  html { -webkit-text-size-adjust:100%; }
+  * { box-sizing:border-box; touch-action:manipulation; }
+  html { -webkit-text-size-adjust:100%; touch-action:manipulation; }
   body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans); -webkit-tap-highlight-color:transparent; touch-action:manipulation;
          -webkit-user-select:none; user-select:none; }
   [hidden] { display:none !important; }
@@ -826,6 +826,11 @@ function hint(s) { $("hint").textContent = s; }
 $("helpBtn").addEventListener("click", () => $("help").showModal());
 $("helpClose").addEventListener("click", () => $("help").close());
 window.addEventListener("resize", () => drawTape());
+
+// No zooming. touch-action:manipulation (CSS) stops double-tap zoom; iOS ignores
+// user-scalable=no for pinch, so block Safari's pinch gestures here.
+["gesturestart", "gesturechange", "gestureend"].forEach((t) => document.addEventListener(t, (e) => e.preventDefault()));
+document.addEventListener("dblclick", (e) => e.preventDefault());
 
 buildKeyboard();
 drawKnobs();

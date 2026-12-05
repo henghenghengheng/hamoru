@@ -234,3 +234,62 @@ test("auto-align can be switched off", () => {
   assert.strictEqual(msgs[0].applied, false);
   assert.strictEqual(c.banks[0].shift, 0);
 });
+
+// ---------- Clap check (Speaker mode) ----------
+function clapAt(starts) {
+  return (t) => {
+    for (const s of starts) {
+      const k = t - s;
+      if (k >= 0 && k < 0.04 * SR) return 0.6 * Math.exp(-k / (0.008 * SR)) * Math.sin(k * 1.7);
+    }
+    return 0;
+  };
+}
+function runCalib(c, inputAt) {
+  let res = null;
+  c.emit = (m) => { if (m.type === "calib") res = m; };
+  c.message({ cmd: "calibrate" });
+  const beat = c.cal.beat;
+  const out = [new Float32Array(64), new Float32Array(64)], inp = new Float32Array(64);
+  let t = 0, clicksHeard = 0;
+  while (c.cal) {
+    for (let i = 0; i < 64; i++) inp[i] = inputAt(t + i);
+    c.process(inp, out, 64);
+    t += 64;
+  }
+  return { res, beat };
+}
+
+test("clap check: claps 180 ms after each click give 180 ms latency", () => {
+  const c = make(0);
+  const beat = Math.round(SR * 60 / 80);
+  const jitter = [0, 10, -12, 6, -4, 14, -8, 3];
+  const claps = jitter.map((j, k) => k * beat + Math.round((0.18 + j / 1000) * SR));
+  const { res } = runCalib(c, clapAt(claps));
+  assert.ok(res && res.ok, JSON.stringify(res));
+  assert.ok(Math.abs(res.latencyMs - 180) <= 10, "got " + res.latencyMs);
+  assert.ok(Math.abs(c.latency - 0.18 * SR) <= 0.01 * SR);
+});
+
+test("clap check: silence or uneven claps fail and leave latency alone", () => {
+  const c = make(50);
+  const before = c.latency;
+  assert.strictEqual(runCalib(c, () => 0).res.ok, false);
+  const beat = Math.round(SR * 60 / 80);
+  const wild = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => k * beat + Math.round([0.02, 0.3, 0.05, 0.25, 0.1, 0.32, 0.0, 0.2][k] * SR));
+  assert.strictEqual(runCalib(c, clapAt(wild)).res.ok, false);
+  assert.strictEqual(c.latency, before);
+});
+
+test("clap check plays clicks, ignores bank taps while running, and won't start mid-song", () => {
+  const c = make(0);
+  c.message({ cmd: "calibrate" });
+  c.message({ cmd: "tap", bank: 0 });
+  assert.strictEqual(c.banks[0].state, "empty");
+  const out = run(c, 400);
+  assert.ok(out.some((v) => Math.abs(v) > 0.05), "first click is audible");
+  c.cal = null;
+  c.message({ cmd: "tap", bank: 0 });     // now running
+  c.message({ cmd: "calibrate" });
+  assert.strictEqual(c.cal, null);
+});

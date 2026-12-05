@@ -19,12 +19,17 @@
 // the loop is circular), and half that amount is added to the latency for the next takes.
 // It only acts when the onsets agree with each other; legato singing or free rhythm is left alone.
 //
+// Clap check (Speaker mode): the latency test can't run with echo cancellation on, so
+// instead we play 8 clicks at 80 BPM and the singer claps along. Clap time minus click time,
+// median over clicks 3–8, is the real round trip as this singer will feel it.
+//
 // One `t` counter drives input and output in the same process() call, so timing is
 // sample-exact. Runs in an AudioWorklet, or under a ScriptProcessor, or in Node for tests.
 
 const EMPTY = "empty", ARMED = "armed", REC = "rec", PLAY = "play", MUTE = "mute", DUB = "dub";
 const BANKS = 4;
-const XFADE = 256;   // frames to crossfade when a bank's read point moves
+const XFADE = 256;
+const CAL_BPM = 80, CAL_CLICKS = 8, CAL_SKIP = 2;   // first two clicks are just to find the beat   // frames to crossfade when a bank's read point moves
 
 class LoopCore {
   constructor(sampleRate, emit = () => {}) {
@@ -39,6 +44,7 @@ class LoopCore {
     this.clickOn = true;
     this.autoAlign = true;
     this.hop = Math.max(16, Math.round(sampleRate / 375));   // ~2.7 ms energy frames for onsets
+    this.cal = null;                                          // clap check in progress
     this.clickPhase = 0; this.clickLeft = 0; this.clickFreq = 0;
     this.reportEvery = Math.round(sampleRate / 30);
     this.sinceReport = 0;
@@ -83,19 +89,17 @@ class LoopCore {
     b.xfade = XFADE;
   }
 
-  // After a take: how far off the beat do its note starts sit? Returns frames
-  // (positive = late) or null if the take doesn't say clearly.
-  findOffset(b) {
-    const hop = this.hop, env = b.env, H = Math.ceil(this.len / hop);
+  // Note starts in an energy envelope (sum of x² per hop): [{pos (frames), w (strength)}].
+  findOnsets(env, H) {
+    const hop = this.hop;
     const le = new Float32Array(H);
     let max = -Infinity;
     for (let h = 0; h < H; h++) { le[h] = 10 * Math.log10(env[h] / hop + 1e-10); if (le[h] > max) max = le[h]; }
     const floor = Math.max(max - 30, -55);                 // ignore the noise floor
     const W = 4, rise = new Float32Array(H);
     for (let h = W; h < H; h++) rise[h] = le[h] > floor ? le[h] - le[h - W] : 0;
-    const P = this.beatLen / 2;                            // 8th-note grid
     const near = 6, minGap = Math.round(0.08 * this.sr / hop);
-    let sx = 0, sy = 0, sw = 0, n = 0;
+    const out = [];
     for (let h = W; h < H; h++) {
       const r = rise[h];
       if (r < 6) continue;                                 // needs a clear jump in level
@@ -105,18 +109,60 @@ class LoopCore {
         if (h + j < H && rise[h + j] > r) peak = false;
       }
       if (!peak) continue;
-      const pos = (h - W / 2 + 0.5) * hop;                 // middle of the steepest rise
-      const ph = 2 * Math.PI * ((pos % P) / P);
-      const w = Math.min(r, 30);
-      sx += w * Math.cos(ph); sy += w * Math.sin(ph); sw += w; n++;
+      out.push({ pos: (h - W / 2 + 0.5) * hop, w: Math.min(r, 30) });   // middle of the steepest rise
       h += minGap;
     }
-    if (n < 4) return null;
+    return out;
+  }
+
+  // After a take: how far off the beat do its note starts sit? Returns frames
+  // (positive = late) or null if the take doesn't say clearly.
+  findOffset(b) {
+    const onsets = this.findOnsets(b.env, Math.ceil(this.len / this.hop));
+    if (onsets.length < 4) return null;
+    const P = this.beatLen / 2;                            // 8th-note grid
+    let sx = 0, sy = 0, sw = 0;
+    for (const o of onsets) {
+      const ph = 2 * Math.PI * ((o.pos % P) / P);
+      sx += o.w * Math.cos(ph); sy += o.w * Math.sin(ph); sw += o.w;
+    }
     if (Math.hypot(sx, sy) / sw < 0.6) return null;      // note starts don't agree
     const d = Math.atan2(sy, sx) / (2 * Math.PI) * P;      // −P/2 … P/2
     const cap = Math.min(0.1 * this.sr, 0.3 * P);
     if (Math.abs(d) > cap) return null;                    // too far to trust (could be a whole 8th off)
     return d;
+  }
+
+  startCalib() {
+    if (this.running || this.cal) return;
+    const beat = Math.round(this.sr * 60 / CAL_BPM);
+    const total = beat * CAL_CLICKS + Math.round(beat / 2);
+    this.cal = { beat, total, t: 0, env: new Float32Array(Math.ceil(total / this.hop) + 1) };
+  }
+
+  finishCalib() {
+    const { beat, env, total } = this.cal;
+    this.cal = null;
+    const onsets = this.findOnsets(env, Math.ceil(total / this.hop));
+    // The strongest note start near each click (from the 3rd on) is the clap.
+    const best = new Map();
+    for (const o of onsets) {
+      const k = Math.round(o.pos / beat);
+      if (k < CAL_SKIP || k >= CAL_CLICKS) continue;
+      if (!best.has(k) || best.get(k).w < o.w) best.set(k, o);
+    }
+    const offs = [...best].map(([k, o]) => o.pos - k * beat).sort((a, b) => a - b);
+    const ms = (f) => Math.round(f * 1000 / this.sr);
+    const result = { type: "calib", claps: offs.length, ok: false };
+    if (offs.length >= 4) {
+      const med = offs[offs.length >> 1];
+      const spread = [...offs.map((o) => Math.abs(o - med))].sort((a, b) => a - b)[offs.length >> 1];
+      result.latencyMs = Math.max(0, ms(med));
+      result.spreadMs = ms(spread);
+      result.ok = spread <= 0.04 * this.sr && med > -0.05 * this.sr;
+      if (result.ok) this.latency = Math.round(result.latencyMs * this.sr / 1000);
+    }
+    this.emit(result);
   }
 
   align(i, b) {
@@ -139,6 +185,8 @@ class LoopCore {
     if (m.clickGain !== undefined) this.clickGain = m.clickGain;
     if (m.clickOn !== undefined) this.clickOn = m.clickOn;
     if (m.autoAlign !== undefined) this.autoAlign = m.autoAlign;
+    if (m.cmd === "calibrate") this.startCalib();
+    if (this.cal) { this.report(true); return; }        // nothing else while the clap check runs
     if (m.cmd === "play") this.play();
     if (m.cmd === "stop") this.stop();
     if (m.cmd === "tap") this.tap(m.bank, m.action || "auto");
@@ -204,6 +252,24 @@ class LoopCore {
     for (let s = 0; s < n; s++) {
       const x = input ? input[s] : 0;
       let y = x * this.monitor;
+
+      if (this.cal) {
+        const c = this.cal;
+        if (c.t % c.beat === 0 && c.t < c.beat * CAL_CLICKS) {
+          this.clickFreq = c.t === 0 || c.t === c.beat * CAL_SKIP ? 2000 : 1200;
+          this.clickLeft = Math.round(this.sr * 0.03);
+          this.clickPhase = 0;
+        }
+        c.env[(c.t / this.hop) | 0] += x * x;
+        c.t++;
+        if (c.t >= c.total) this.finishCalib();
+      }
+      if (this.clickLeft > 0 && !this.running) {
+        const env = this.clickLeft / (this.sr * 0.03);
+        y += Math.sin(this.clickPhase) * env * env * Math.max(0.5, this.clickGain) * 0.5;
+        this.clickPhase += 2 * Math.PI * this.clickFreq / this.sr;
+        this.clickLeft--;
+      }
 
       if (this.running) {
         const t = this.t;
@@ -283,7 +349,7 @@ class LoopCore {
     this.sinceReport = 0;
     this.emit({
       type: "state",
-      running: this.running, t: this.t, len: this.len, beatLen: this.beatLen, barLen: this.barLen,
+      running: this.running, t: this.t, cal: this.cal ? Math.min(CAL_CLICKS, Math.floor(this.cal.t / this.cal.beat) + 1) : 0, len: this.len, beatLen: this.beatLen, barLen: this.barLen,
       bpm: this.bpm, bars: this.bars, latency: this.latency,
       banks: this.banks.map((b) => ({ state: b.state, peak: b.peak, hasUndo: b.hasUndo, recStart: b.recStart }))
     });

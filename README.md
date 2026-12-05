@@ -30,7 +30,8 @@ it's experimental and adds a little delay.
   All banks share one tempo-locked loop length, with a count-in, a click,
   overdub, undo and clear. Recordings are shifted by the latency the test
   measured, so they land on the beat. It has its own Speaker mode (echo
-  cancellation on, live voice off) for looping out loud without headphones.
+  cancellation on, live voice off) for looping out loud without headphones,
+  with a Clap check (clap along to 8 clicks) that measures the speaker's real delay.
   With headphones, after each new take it checks where the notes start against the beat; if they
   sit consistently early or late it slides the loop into place and learns the
   difference for the next takes.

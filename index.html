@@ -198,6 +198,12 @@
         <option value="fixed">Fixed intervals (no pitch tracking)</option>
       </select>
     </label>
+    <label class="screen disp wide"><span class="lbl">Voice</span><b id="algoDisp">NATURAL</b>
+      <select id="algo" aria-label="Harmony voice sound">
+        <option value="psola">Natural (keeps your voice's character)</option>
+        <option value="classic">Classic (older sound, slightly less delay)</option>
+      </select>
+    </label>
     <label class="screen disp wide"><span class="lbl">Mic</span><b id="micDisp">Auto</b><small id="micNote"></small>
       <select id="mic" aria-label="Microphone"><option value="">Auto (phone decides)</option></select>
     </label>
@@ -291,6 +297,7 @@
         <dt>MODE · SNAP</dt><dd>Harmonies follow the note you sing and stay in the key, like a backing choir. Best for melodies.</dd>
         <dt>MODE · FIXED</dt><dd>Each voice is always the same distance from your voice (major 3rd, 5th, octaves, major 6th), whatever the key. Use it for chant-like or out-of-key singing.</dd>
         <dt>MIC</dt><dd>Which microphone you sing into. On Auto the phone decides: with AirPods in, it uses the AirPods' mic, which can sound thin. Choose <b>iPhone Microphone</b> to sing into the phone while still listening on your earbuds. The list fills in after Start, and your choice is remembered.</dd>
+        <dt>VOICE</dt><dd><b>Natural</b> (default) keeps the character of your voice in the harmonies: higher voices don't turn into chipmunks and the low voice doesn't turn into a giant. <b>Classic</b> is the older, simpler sound: a few milliseconds quicker, but more artificial. Your choice is remembered.</dd>
         <dt>HARM knob</dt><dd>How loud the harmonies are. Drag up or down on the knob to turn it.</dd>
         <dt>DRY knob</dt><dd>How loud your own voice is in the headphones.</dd>
         <dt>SPEAKER MODE</dt><dd>For playing out loud through the phone speaker, with no headphones. Hamoru turns on the phone's echo cancellation (the same trick video calls use) so the speaker doesn't feed back into the mic, and the speaker plays <b>only the harmonies</b>; your own voice still goes into recordings, at the DRY level. It's an experiment: it adds a little delay, and long held notes may get chopped. Headphones always sound better. Your choice is remembered.</dd>
@@ -404,6 +411,78 @@ class HarmonyDSP {
     this.combs = [1116, 1188, 1277, 1356].map((L) => ({ b: new Float32Array(Math.round(L * k)), i: 0, f: 0 }));
     this.aps = [556, 441, 579].map((L) => ({ b: new Float32Array(Math.round(L * k)), i: 0 }));
     this.fb = 0.76; this.damp = 0.35; this.wet = 0.2;
+
+    // ---- "Natural" engine: TD-PSOLA (pitch-synchronous overlap-add) ----
+    // Cut the voice into grains, one vocal-cord cycle each (centred on the cycle's peak),
+    // and re-space them at the new pitch. The grains keep their own shape, so the voice
+    // keeps its formants (its character): no chipmunk, no giant, no phasing.
+    this.algo = "psola";
+    this.t = 0;                                   // samples written so far
+    this.Hmax = Math.round(this.sr / 90);         // longest grain half (lowest pitch ~90 Hz)
+    this.D = 2 * this.Hmax + 16;                  // fixed output delay so every grain fits
+    this.T0u = Math.round(this.sr / 150);         // grain spacing for breaths/consonants
+    this.T0 = this.T0u; this.voiced = false; this.pendT = 0;
+    this.marks = new Float64Array(64); this.mi = 0; this.nMarks = 0; this.lastMark = 0;
+    this.hann = new Float32Array(1025);
+    for (let i = 0; i <= 1024; i++) this.hann[i] = Math.pow(Math.sin(Math.PI * i / 1024), 2);
+    this.omask = 8191;
+    for (const v of this.voices) { v.ola = new Float32Array(8192); v.s = 0; v.idle = true; }
+  }
+  // Pitch from the main-thread tracker (Hz, or <= 0 for no pitch).
+  setPitch(hz) {
+    if (!(hz > 0)) { this.voiced = false; this.pendT = 0; return; }
+    const T = Math.min(this.Hmax, Math.max(this.sr / 1000, this.sr / hz));
+    // A big jump (> ~5 semitones) must be seen twice: one-off tracker glitches are ignored.
+    if (this.voiced && Math.abs(Math.log2(T / this.T0)) > 0.4) {
+      if (!this.pendT || Math.abs(Math.log2(T / this.pendT)) > 0.1) { this.pendT = T; return; }
+    }
+    this.pendT = 0; this.T0 = T; this.voiced = true;
+  }
+  // Find the next analysis mark: one period on from the last, nudged to the waveform peak.
+  findMarks() {
+    const t = this.t, T = this.voiced ? this.T0 : this.T0u;
+    if (t - this.lastMark > 4 * this.Hmax) this.lastMark = t - 1.25 * T; // resync after silence/start
+    const look = this.voiced ? T * 0.25 : 0;
+    if (t < this.lastMark + T + look) return;
+    let m = Math.round(this.lastMark + T);
+    if (this.voiced) {
+      let best = -Infinity;
+      const a = Math.round(this.lastMark + T - look), b = Math.round(this.lastMark + T + look);
+      for (let k = a; k <= b; k++) { const x = this.buf[k & this.mask]; if (x > best) { best = x; m = k; } }
+    }
+    this.lastMark = m;
+    this.marks[this.mi] = m; this.mi = (this.mi + 1) & 63;
+    if (this.nMarks < 64) this.nMarks++;
+  }
+  markBefore(s) {
+    for (let j = 1; j <= this.nMarks; j++) {
+      const m = this.marks[(this.mi - j) & 63];
+      if (m <= s) return m;
+    }
+    return s;
+  }
+  grain(v, s, half, g) {
+    s = Math.round(s);
+    let a = this.markBefore(s);
+    if (s - a > 2 * Math.max(this.T0, this.T0u)) a = s; // no recent mark: use the same spot
+    const ola = v.ola, om = this.omask, buf = this.buf, bm = this.mask, hann = this.hann;
+    const step = 1024 / (2 * half);
+    for (let i = -half; i < half; i++) {
+      ola[(s + i) & om] += buf[(a + i) & bm] * hann[((i + half) * step) | 0] * g;
+    }
+  }
+  psolaVoice(v) {
+    const t = this.t, T = this.voiced ? this.T0 : this.T0u;
+    const Ps = T / v.ratio;                       // output period
+    // Grains are two cycles long. Longer grains would fill the gaps on down-shifts but
+    // carry the original pitch with them, so instead quieter gaps get a little make-up gain.
+    const half = Math.round(Math.min(this.Hmax, T));
+    if (v.idle) { v.ola.fill(0); v.idle = false; v.s = t - half; }
+    if (v.s < t - this.D + half) v.s = t - half;  // fell behind: jump to now
+    while (v.s + half <= t) { this.grain(v, v.s, half, Ps <= half ? Ps / half : Math.sqrt(Ps / half)); v.s += Ps; }
+    const idx = (t - this.D - v.lag) & this.omask;
+    const y = v.ola[idx]; v.ola[idx] = 0;
+    return y;
   }
   onMessage(m) {
     if (m.voices) m.voices.forEach((v, i) => {
@@ -418,6 +497,8 @@ class HarmonyDSP {
     });
     if (m.dry !== undefined) this.tdry = m.dry;
     if (m.wet !== undefined) this.wet = m.wet;
+    if (m.f0 !== undefined) this.setPitch(m.f0);
+    if (m.algo && m.algo !== this.algo) { this.algo = m.algo; for (const v of this.voices) v.idle = true; }
   }
   humanise() {
     for (const v of this.voices) {
@@ -465,18 +546,24 @@ class HarmonyDSP {
       if ((this.n++ & 127) === 0) this.humanise();
       const x = inp ? inp[s] : 0;
       this.buf[this.w] = x;
+      const psola = this.algo === "psola";
+      if (psola) this.findMarks();
       this.dry += (this.tdry - this.dry) * 0.001;
       let l = x * this.dry, r = x * this.dry, send = 0;
       for (let k = 0; k < 5; k++) {
         const v = this.voices[k];
         v.gain += (v.tgain - v.gain) * 0.0015;
-        if (v.tgain === 0 && v.gain < 1e-4) { v.gain = 0; continue; }
+        if (v.tgain === 0 && v.gain < 1e-4) { v.gain = 0; v.idle = true; continue; }
         v.ratio += (v.target * v.hum - v.ratio) * glide;
-        v.d += 1 - v.ratio;
-        if (v.d < 0) v.d += W; else if (v.d >= W) v.d -= W;
-        const d1 = v.d, d2 = (v.d + half) % W;
-        const g1 = this.win[d1 | 0];
-        let y = this.read(d1 + 2 + v.lag) * g1 + this.read(d2 + 2 + v.lag) * (1 - g1);
+        let y;
+        if (psola) y = this.psolaVoice(v);
+        else {
+          v.d += 1 - v.ratio;
+          if (v.d < 0) v.d += W; else if (v.d >= W) v.d -= W;
+          const d1 = v.d, d2 = (v.d + half) % W;
+          const g1 = this.win[d1 | 0];
+          y = this.read(d1 + 2 + v.lag) * g1 + this.read(d2 + 2 + v.lag) * (1 - g1);
+        }
         v.lp += (y - v.lp) * v.lpA;                 // soften the top
         v.hpY = hpA * (v.hpY + v.lp - v.hpX);       // trim the low end
         v.hpX = v.lp;
@@ -492,6 +579,7 @@ class HarmonyDSP {
       L[s] = l > 1 ? 0.6667 : l < -1 ? -0.6667 : l - l * l * l / 3;
       R[s] = r > 1 ? 0.6667 : r < -1 ? -0.6667 : r - r * r * r / 3;
       this.w = (this.w + 1) & this.mask;
+      this.t++;
     }
   }
 }
@@ -717,8 +805,14 @@ document.querySelectorAll(".knob").forEach((k) => {
 const SHOW = {
   key: () => NOTE_NAMES[+$("key").value],
   scale: () => $("scale").value === "major" ? "MAJ" : "MIN",
-  mode: () => $("mode").value === "snap" ? "SNAP" : "FIXED"
+  mode: () => $("mode").value === "snap" ? "SNAP" : "FIXED",
+  algo: () => $("algo").value === "psola" ? "NATURAL" : "CLASSIC"
 };
+try { const a = localStorage.getItem("hamoru.algo"); if (a === "psola" || a === "classic") $("algo").value = a; } catch (e) {}
+$("algo").addEventListener("change", () => {
+  try { localStorage.setItem("hamoru.algo", $("algo").value); } catch (e) {}
+  if (node) node.port.postMessage({ algo: $("algo").value });
+});
 for (const id in SHOW) {
   const show = () => ($(id + "Disp").textContent = SHOW[id]());
   $(id).addEventListener("change", show);
@@ -817,6 +911,7 @@ async function start() {
     inGain.connect(recDry);
     recDry.connect(recDest);
     applyDry();
+    node.port.postMessage({ algo: $("algo").value });
 
     // Show the camera and run the sound now; hand tracking (an 8 MB download) joins when ready.
     requestAnimationFrame(loop);
@@ -931,7 +1026,8 @@ function frame(now) {
     if (mode === "snap" && follow.idx !== null) semi = follow.shift(v.steps, root, scale);
     return { semi, gain: i < active ? perVoice * v.lvl : 0, pan: v.pan };
   });
-  node.port.postMessage({ voices: msg });
+  // The Natural engine cuts grains one vocal-cord cycle long, so it needs the sung pitch.
+  node.port.postMessage(loop.frame % 2 === 0 ? { voices: msg, f0: hz } : { voices: msg });
   showVoices(active);
 
   // Overlay.

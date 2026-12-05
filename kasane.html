@@ -829,6 +829,17 @@ window.addEventListener("resize", () => drawTape());
 
 // No zooming. touch-action:manipulation (CSS) stops double-tap zoom; iOS ignores
 // user-scalable=no for pinch, so block Safari's pinch gestures here.
+let lastTouchEnd = 0;
+document.addEventListener("touchend", (e) => {
+  const now = performance.now();
+  // A second tap within 350 ms would zoom on iOS: block it, but still press the button.
+  if (now - lastTouchEnd < 350 && !e.target.closest("dialog")) {
+    e.preventDefault();
+    const b = e.target.closest("button");
+    if (b && !b.disabled) b.click();
+  }
+  lastTouchEnd = now;
+}, { passive: false });
 ["gesturestart", "gesturechange", "gestureend"].forEach((t) => document.addEventListener(t, (e) => e.preventDefault()));
 document.addEventListener("dblclick", (e) => e.preventDefault());
 

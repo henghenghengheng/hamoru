@@ -24,7 +24,7 @@
   [hidden] { display:none !important; }
   .lbl { font-family:var(--mono); font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--g5); }
   .sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
-  #video { position:absolute; width:1px; height:1px; opacity:0.01; pointer-events:none; } /* not display:none: iOS stops updating it */
+  #video { position:fixed; top:0; left:0; width:1px; height:1px; opacity:0.01; pointer-events:none; } /* not display:none: iOS stops updating it */
 
   /* Top bar */
   .top { position:sticky; top:0; z-index:3; background:rgba(227,227,223,.92); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
@@ -361,7 +361,7 @@
 })();
 </script>
 
-<video id="video" playsinline webkit-playsinline muted autoplay></video>
+<video id="video" playsinline webkit-playsinline muted></video>
 
 <script src="mic-select.js"></script>
 <script type="module">
@@ -476,7 +476,7 @@ async function makeEngine(ctx) {
 }
 
 // MediaPipe from jsdelivr, retrying from unpkg if the first CDN is refused.
-async function makeLandmarkerAny() {
+async function makeLandmarkerAny(delegates = ["GPU", "CPU"]) {
   const bases = [
     "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14",
     "https://unpkg.com/@mediapipe/tasks-vision@0.10.14"
@@ -487,10 +487,10 @@ async function makeLandmarkerAny() {
     try { lib = await import(base + "/vision_bundle.mjs"); }
     catch (e) { lastErr = e; continue; }
     const { HandLandmarker, FilesetResolver } = lib;
-    for (const delegate of ["GPU", "CPU"]) {
+    for (const delegate of delegates) {
       try {
         const vision = await FilesetResolver.forVisionTasks(base + "/wasm");
-        return await HandLandmarker.createFromOptions(vision, {
+        const lm = await HandLandmarker.createFromOptions(vision, {
           baseOptions: {
             modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
             delegate
@@ -498,6 +498,8 @@ async function makeLandmarkerAny() {
           runningMode: "VIDEO",
           numHands: 2
         });
+        lm.delegate = delegate;
+        return lm;
       } catch (e) { lastErr = e; }
     }
   }
@@ -586,6 +588,7 @@ function countFingers(lm, w, h) {
 const $ = (id) => document.getElementById(id);
 const canvas = $("view"), g = canvas.getContext("2d"), video = $("video"), statusEl = $("status");
 let audioCtx, node, analyser, engineKind = "", recDest, landmarker, lastVideoTime = -1;
+let handsState = "loading…", trackErrors = 0;
 let stable = 0, candidate = 0, candidateSince = 0, lastMidi = null, leftLevel = 1;
 let recorder = null, chunks = [];
 let micStream = null, micSrc = null, engineIn = null, inGain = null, recDry = null;
@@ -711,9 +714,17 @@ async function start() {
     micStream = stream;
     video.srcObject = stream;
     await video.play();
-    // Match the canvas to whatever the camera gives (portrait or landscape).
+    // Match the canvas to whatever the camera gives (portrait or landscape). Some phones
+    // (Android Chrome) only report the size a moment later, or change it on rotation.
+    const fitCanvas = () => {
+      if (video.videoWidth && (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight)) {
+        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+      }
+    };
     canvas.width = video.videoWidth || 480;
     canvas.height = video.videoHeight || 640;
+    video.addEventListener("loadedmetadata", fitCanvas);
+    video.addEventListener("resize", fitCanvas);
     const micRate = stream.getAudioTracks()[0]?.getSettings?.().sampleRate;
     if (micRate && micRate !== audioCtx.sampleRate) {
       try {
@@ -751,9 +762,9 @@ async function start() {
     recDry.connect(recDest);
     applyDry();
 
-    step = "hand tracking";
-    statusEl.textContent = "Loading hand tracking…";
-    landmarker = await makeLandmarkerAny();
+    // Show the camera and run the sound now; hand tracking (an 8 MB download) joins when ready.
+    requestAnimationFrame(loop);
+    loadHands(["GPU", "CPU"]);
     $("recBtn").disabled = false;
     $("startBtn").hidden = true;
     $("recBtn").hidden = false;
@@ -766,22 +777,52 @@ async function start() {
         try { if (navigator.wakeLock) await navigator.wakeLock.request("screen"); } catch (e) {}
       }
     });
-    requestAnimationFrame(loop);
   } catch (err) {
     statusEl.textContent = "Couldn’t start (" + step + "): " + (err && err.message ? err.message : err);
     $("startBtn").disabled = false;
   }
 }
 
+async function loadHands(delegates) {
+  handsState = "loading…";
+  try {
+    landmarker = await makeLandmarkerAny(delegates);
+    handsState = landmarker.delegate;
+    trackErrors = 0;
+  } catch (e) {
+    handsState = "couldn’t load (" + (e && e.message ? e.message : e) + ")";
+  }
+}
+
+// Never let one bad frame stop the loop: schedule the next frame first, report errors.
 function loop(now) {
+  requestAnimationFrame(loop);
+  try { frame(now); }
+  catch (e) { statusEl.textContent = "Error: " + (e && e.message ? e.message : e); }
+}
+
+function frame(now) {
   const w = canvas.width, h = canvas.height;
   let hands = [];
   loop.frame = (loop.frame || 0) + 1;
-  if (video.readyState >= 2 && video.currentTime !== lastVideoTime && now - (loop.lastDetect || 0) > 66) {
+  if (landmarker && video.readyState >= 2 && video.currentTime !== lastVideoTime && now - (loop.lastDetect || 0) > 66) {
     lastVideoTime = video.currentTime;
     loop.lastDetect = now;
-    const res = landmarker.detectForVideo(video, now);
-    hands = res.landmarks || [];
+    try {
+      const res = landmarker.detectForVideo(video, now);
+      hands = res.landmarks || [];
+      trackErrors = 0;
+    } catch (e) {
+      // Some phone GPUs (often Android) load the model but fail on frames: fall back to CPU.
+      hands = [];
+      if (++trackErrors >= 3) {
+        const wasGPU = landmarker.delegate === "GPU";
+        try { landmarker.close(); } catch (_) {}
+        landmarker = null;
+        if (wasGPU) loadHands(["CPU"]);
+        else handsState = "error (" + (e && e.message ? e.message : e) + ")";
+      }
+    }
     loop.lastHands = hands;
   } else {
     hands = loop.lastHands || [];
@@ -860,11 +901,9 @@ function loop(now) {
     "Mic boost: " + (autoLevel.db >= 0 ? "+" : "") + autoLevel.db.toFixed(0) + " dB · level " +
       (loop.peak > 0 ? Math.max(-60, 20 * Math.log10(loop.peak)).toFixed(0) + " dB" : "—") + "\n" +
     (speakerOn() ? "Speaker mode · echo cancel " + echoState() + "\n" : "") +
-    "Engine: " + engineKind + " · " + audioCtx.sampleRate + " Hz\n" +
+    "Engine: " + engineKind + " · " + audioCtx.sampleRate + " Hz · hands " + handsState + "\n" +
     "Key: " + NOTE_NAMES[root] + " " + $("scale").value + " · audio latency ≈ " +
     Math.round(((audioCtx.baseLatency || 0) + (audioCtx.outputLatency || 0)) * 1000) + " ms";
-
-  requestAnimationFrame(loop);
 }
 
 function toggleRecording() {

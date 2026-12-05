@@ -282,7 +282,7 @@
         <li><b>Tempo and Bars are locked</b> once any bank has a loop. Clear all four to change them.</li>
         <li><b>■ Stop</b> stops everything and goes back to bar 1. <b>▶ Play</b> starts all your loops again.</li>
         <li><b>Lat</b> (top right of the screen) is the headphone delay. Run the latency test once with the headphones you're using, and your recordings will line up with the beat. Wired EarPods are tightest; wireless earbuds work too.</li>
-        <li><b>Auto-align.</b> After each new loop, Huí checks where your notes start. If they all sit a little early or late (the delay figure was off), it slides the loop onto the beat and remembers the difference for your next takes. It only steps in when your notes agree with each other, so held notes and free rhythms are left as you sang them. Undo takes back the whole loop.</li>
+        <li><b>Auto-align</b> (with headphones; it's off in Speaker mode). After each new loop, Huí checks where your notes start. If they all sit a little early or late (the delay figure was off), it slides the loop onto the beat and remembers the difference for your next takes. It only steps in when your notes agree with each other, so held notes and free rhythms are left as you sang them. Undo takes back the whole loop.</li>
         <li>Knobs: <b>Loops</b> is the level of everything recorded, <b>Voice</b> is how loud you hear yourself live, <b>Click</b> is the metronome. Drag up or down to turn.</li>
         <li><b>Speaker mode</b> is for playing out loud with no headphones. It turns on the phone's echo cancellation (as video calls do), so the loops coming out of the speaker don't get recorded again when you add a layer. Your live voice isn't played back (the Voice knob greys out). It's an experiment: timing is a guess rather than measured, and loud loops can chop your voice. Turn it on before Start; switching mid-song can crackle. Your choice is remembered.</li>
         <li>Loops live only in this page. Reloading or leaving clears them.</li>
@@ -374,14 +374,22 @@ function showSpeaker() {
 const TRIM_KEY = "hui.latTrim";
 let latBase = 0;
 const latMode = () => (speakerOn() ? "speaker" : "phones");
+const TRIM_MAX = 80;   // ms: a learned correction never strays further than this
+// Speaker mode doesn't auto-align (echo cancellation blurs note starts while loops play, which
+// misled it into pushing takes later and later), so drop anything it learned there before.
+try {
+  const all = JSON.parse(localStorage.getItem(TRIM_KEY) || "{}");
+  if (all.speaker) { delete all.speaker; localStorage.setItem(TRIM_KEY, JSON.stringify(all)); }
+} catch (e) {}
 function loadTrim() {
-  try { const t = JSON.parse(localStorage.getItem(TRIM_KEY) || "{}")[latMode()]; return t && t.base === latBase ? t.trim : 0; }
+  if (speakerOn()) return 0;
+  try { const t = JSON.parse(localStorage.getItem(TRIM_KEY) || "{}")[latMode()]; return t && t.base === latBase ? Math.max(-TRIM_MAX, Math.min(TRIM_MAX, t.trim)) : 0; }
   catch (e) { return 0; }
 }
 function saveTrim(trim) {
   try {
     const all = JSON.parse(localStorage.getItem(TRIM_KEY) || "{}");
-    all[latMode()] = { base: latBase, trim: Math.round(trim) };
+    all[latMode()] = { base: latBase, trim: Math.round(Math.max(-TRIM_MAX, Math.min(TRIM_MAX, trim))) };
     localStorage.setItem(TRIM_KEY, JSON.stringify(all));
   } catch (e) {}
 }
@@ -398,18 +406,19 @@ function applyLatency() {
   latBase = !speakerOn() && isFinite(saved) ? saved : est;
   const trim = loadTrim();
   showLat(trim);
-  engine.send({ latencyMs: Math.max(0, latBase + trim) });
+  engine.send({ latencyMs: Math.max(0, latBase + trim), autoAlign: !speakerOn() });
 }
 // A note in the hint line for a few seconds after a take is nudged.
 let note = "", noteUntil = 0;
 function onAlign(m) {
-  if (!m.applied) return;
+  if (!m.applied || speakerOn()) return;
   const ms = Math.abs(m.offsetMs);
   note = BANK_NAMES[m.bank] + " was " + ms + " ms " + (m.offsetMs > 0 ? "late" : "early") + ": moved onto the beat.";
   noteUntil = performance.now() + 4000;
   setTimeout(render, 4100);
-  const trim = m.latencyMs - latBase;
+  const trim = Math.max(-TRIM_MAX, Math.min(TRIM_MAX, m.latencyMs - latBase));
   saveTrim(trim);
+  if (Math.abs(trim) === TRIM_MAX) engine.send({ latencyMs: Math.max(0, latBase + trim) });
   showLat(trim);
 }
 $("speaker").addEventListener("change", async () => {

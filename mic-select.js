@@ -19,16 +19,19 @@ const MicChoice = {
   },
 
   // getUserMedia with the saved mic; if that mic is gone, fall back to the default.
-  async getStream(video) {
+  // echo: true turns on the phone's echo cancellation (Speaker mode): the same processing
+  // video calls use so the speaker doesn't feed back into the mic. Costs delay and quality.
+  async getStream(video, { echo = false } = {}) {
+    const raw = { ...this.RAW, echoCancellation: !!echo };
     const s = this.saved();
     if (s && s.id) {
       try {
-        return await navigator.mediaDevices.getUserMedia({ audio: { ...this.RAW, deviceId: { exact: s.id } }, video: video || false });
+        return await navigator.mediaDevices.getUserMedia({ audio: { ...raw, deviceId: { exact: s.id } }, video: video || false });
       } catch (e) {
         if (e.name !== "OverconstrainedError" && e.name !== "NotFoundError") throw e;
       }
     }
-    return navigator.mediaDevices.getUserMedia({ audio: { ...this.RAW }, video: video || false });
+    return navigator.mediaDevices.getUserMedia({ audio: raw, video: video || false });
   },
 
   async list() {
@@ -40,7 +43,7 @@ const MicChoice = {
 
   // Wire a <select> to the choice. getTrack() returns the live mic track (or null before Start);
   // onPick(stream) is called with a fresh audio-only stream when the singer switches mics.
-  attach(select, { getTrack, onPick, show }) {
+  attach(select, { getTrack, onPick, show, echo = () => false }) {
     const refresh = async () => {
       const devs = await this.list().catch(() => []);
       const track = getTrack();
@@ -56,7 +59,7 @@ const MicChoice = {
       const devs = await this.list().catch(() => []);
       this.save(devs.find((d) => d.deviceId === select.value) || null);
       if (!getTrack()) { refresh(); return; } // not started yet: used at Start
-      try { await onPick(await this.getStream(false)); }
+      try { await onPick(await this.getStream(false, { echo: echo() })); }
       catch (e) { if (show) show("Couldn’t switch: " + (e.message || e)); }
       refresh();
     });

@@ -14,7 +14,9 @@ Browsers only give camera and microphone access to secure pages, so
 opening it as a `file://` URL won't work.
 
 Use **headphones**. Wired EarPods give the lowest delay; AirPods and other
-wireless earbuds work too, with more delay. The phone's speaker feeds back into the mic.
+wireless earbuds work too, with more delay. No headphones? **Speaker mode** turns on the phone's echo
+cancellation (as video calls do) and plays only the harmonies out of the speaker;
+it's experimental and adds a little delay.
 
 ## Pages
 

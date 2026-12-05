@@ -590,7 +590,8 @@ document.querySelectorAll(".samp").forEach((b) => {
   const stop = () => { if (b.classList.contains("on")) { b.classList.remove("on"); send({ cmd: "sampleStop" }); } };
   b.addEventListener("pointerup", stop); b.addEventListener("pointercancel", stop);
 });
-// Cut the silence before the sound and bring it up to a good level.
+// Mic boost for samples: cut the silence before the sound and bring it up to full level.
+// (The phone mic comes in quiet with the browser's own processing off; up to about +50 dB here.)
 function tidy(data) {
   let peak = 0; for (let i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i]));
   if (peak < 0.003) return null;
@@ -599,21 +600,22 @@ function tidy(data) {
   const out = data.slice(s), g = 0.9 / peak;
   for (let i = 0; i < out.length; i++) out[i] *= g;
   for (let i = 0; i < Math.min(64, out.length); i++) out[i] *= i / 64;
+  out.boostDb = Math.round(20 * Math.log10(g));
   return out;
 }
 function onSample(m) {
   const data = tidy(m.data);
-  if (!data) { hint("That sample was silent. Try again closer to the mic."); return; }
-  const secs = (data.length / m.sr).toFixed(1);
+  if (!data) { hint("That sample was too quiet to use. Try again closer to the mic."); return; }
+  const secs = (data.length / m.sr).toFixed(1) + " s" + (data.boostDb > 0 ? " (mic boost +" + data.boostDb + " dB)" : "");
   if (m.target === "synth") {
     sampleBuf = ctx.createBuffer(1, data.length, m.sr);
     sampleBuf.getChannelData(0).set(data);
     document.querySelector('[data-eng="sample"]').click();
-    hint("Got " + secs + " s. Play it on the keys: C4 is the pitch you recorded.");
+    hint("Got " + secs + ". Play it on the keys: C4 is the pitch you recorded.");
   } else {
     send({ drumSample: data });
     setKit("sample");
-    hint("Got " + secs + " s, cut into eight slices. Tap the pads.");
+    hint("Got " + secs + ", cut into eight slices. Tap the pads.");
   }
 }
 

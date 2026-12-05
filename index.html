@@ -364,25 +364,46 @@
 <video id="video" playsinline webkit-playsinline muted></video>
 
 <script src="mic-select.js"></script>
+<script src="note-follow.js"></script>
 <script type="module">
 
 // ---------- Pitch-shifting harmoniser (AudioWorklet) ----------
-// Each voice is a classic two-tap delay-line pitch shifter with a sin² crossfade.
+// Each voice is a classic two-tap delay-line pitch shifter with a sin² crossfade,
+// humanised (own tuning, drift, lag), tone-shaped, with a small reverb on the harmonies.
 // The DSP lives in one class so it can run either in an AudioWorklet (low delay)
 // or, if Safari refuses to load the worklet, in a ScriptProcessor fallback.
 const DSP_SRC = `
 class HarmonyDSP {
-  constructor() {
+  constructor(sr) {
+    this.sr = sr || 48000;
     this.N = 16384; this.mask = this.N - 1;
     this.buf = new Float32Array(this.N);
-    this.w = 0;
+    this.w = 0; this.n = 0;
     this.W = 1536;
     // Precomputed sin² crossfade window, so no trig runs per sample.
     this.win = new Float32Array(this.W + 1);
     for (let i = 0; i <= this.W; i++) this.win[i] = Math.pow(Math.sin(Math.PI * i / this.W), 2);
     this.dry = 0.8; this.tdry = 0.8;
+    // Interval changes glide over ~35 ms, like a singer moving note, not a switch.
+    this.glide = 1 - Math.exp(-1 / (0.035 * this.sr));
+    // Humanise: real backing singers are never exactly in tune or in time.
+    // Each voice gets its own small tuning offset (cents), a slow random drift
+    // around it, a fixed small lag (ms) and a gentle level wobble.
+    const CENTS = [7, -9, 4, -6, 10], LAG_MS = [9, 15, 5, 19, 12];
+    this.hpA = Math.exp(-2 * Math.PI * 110 / this.sr); // high-pass ~110 Hz: no mud from the low voice
     this.voices = [];
-    for (let i = 0; i < 5; i++) this.voices.push({ ratio: 1, target: 1, d: 0, gain: 0, tgain: 0, gl: 0.707, gr: 0.707 });
+    for (let i = 0; i < 5; i++) this.voices.push({
+      ratio: 1, target: 1, d: 0, gain: 0, tgain: 0, gl: 0.707, gr: 0.707,
+      cents: CENTS[i], lag: Math.round(LAG_MS[i] * this.sr / 1000),
+      drift: 0, driftT: 0, wob: 0, wobT: 0, hum: 1, wobG: 1,
+      lpA: 0.5, lp: 0, hpX: 0, hpY: 0
+    });
+    // Small room reverb on the harmonies only (Schroeder/Freeverb style): glues the
+    // voices together and pushes them behind the lead, as a mix engineer would.
+    const k = this.sr / 44100;
+    this.combs = [1116, 1188, 1277, 1356].map((L) => ({ b: new Float32Array(Math.round(L * k)), i: 0, f: 0 }));
+    this.aps = [556, 441, 579].map((L) => ({ b: new Float32Array(Math.round(L * k)), i: 0 }));
+    this.fb = 0.76; this.damp = 0.35; this.wet = 0.2;
   }
   onMessage(m) {
     if (m.voices) m.voices.forEach((v, i) => {
@@ -391,8 +412,22 @@ class HarmonyDSP {
       vo.tgain = v.gain;
       const ang = (v.pan + 1) * Math.PI / 4;
       vo.gl = Math.cos(ang); vo.gr = Math.sin(ang);
+      // Shifting up brightens and thins the voice: darken upper voices more.
+      const fc = vo.target > 1 ? 5500 / Math.pow(vo.target, 0.7) : 6500;
+      vo.lpA = 1 - Math.exp(-2 * Math.PI * fc / this.sr);
     });
     if (m.dry !== undefined) this.tdry = m.dry;
+    if (m.wet !== undefined) this.wet = m.wet;
+  }
+  humanise() {
+    for (const v of this.voices) {
+      if (Math.random() < 0.006) v.driftT = Math.random() * 2 - 1;
+      if (Math.random() < 0.006) v.wobT = Math.random() * 2 - 1;
+      v.drift += (v.driftT - v.drift) * 0.008;
+      v.wob += (v.wobT - v.wob) * 0.008;
+      v.hum = Math.pow(2, (v.cents + 5 * v.drift) / 1200);
+      v.wobG = 1 + 0.12 * v.wob;
+    }
   }
   read(delay) {
     let p = this.w - delay;
@@ -401,26 +436,57 @@ class HarmonyDSP {
     const a = this.buf[i & this.mask], b = this.buf[(i + 1) & this.mask];
     return a + (b - a) * f;
   }
+  reverb(x) {
+    let sum = 0;
+    for (const c of this.combs) {
+      const y = c.b[c.i];
+      c.f = y + (c.f - y) * this.damp;
+      c.b[c.i] = x + c.f * this.fb;
+      if (++c.i >= c.b.length) c.i = 0;
+      sum += y;
+    }
+    let y = sum * 0.25;
+    for (let j = 0; j < 2; j++) {
+      const a = this.aps[j], bo = a.b[a.i];
+      a.b[a.i] = y + bo * 0.5;
+      if (++a.i >= a.b.length) a.i = 0;
+      y = bo - y;
+    }
+    // Third all-pass only on the right: decorrelates left and right for width.
+    const a = this.aps[2], bo = a.b[a.i];
+    a.b[a.i] = y + bo * 0.5;
+    if (++a.i >= a.b.length) a.i = 0;
+    this.revR = bo - y;
+    return y;
+  }
   process(inp, L, R) {
-    const W = this.W, half = W / 2;
+    const W = this.W, half = W / 2, hpA = this.hpA, glide = this.glide;
     for (let s = 0; s < L.length; s++) {
+      if ((this.n++ & 127) === 0) this.humanise();
       const x = inp ? inp[s] : 0;
       this.buf[this.w] = x;
       this.dry += (this.tdry - this.dry) * 0.001;
-      let l = x * this.dry, r = x * this.dry;
+      let l = x * this.dry, r = x * this.dry, send = 0;
       for (let k = 0; k < 5; k++) {
         const v = this.voices[k];
         v.gain += (v.tgain - v.gain) * 0.0015;
         if (v.tgain === 0 && v.gain < 1e-4) { v.gain = 0; continue; }
-        v.ratio += (v.target - v.ratio) * 0.002;
+        v.ratio += (v.target * v.hum - v.ratio) * glide;
         v.d += 1 - v.ratio;
         if (v.d < 0) v.d += W; else if (v.d >= W) v.d -= W;
         const d1 = v.d, d2 = (v.d + half) % W;
         const g1 = this.win[d1 | 0];
-        const y = (this.read(d1 + 2) * g1 + this.read(d2 + 2) * (1 - g1)) * v.gain;
+        let y = this.read(d1 + 2 + v.lag) * g1 + this.read(d2 + 2 + v.lag) * (1 - g1);
+        v.lp += (y - v.lp) * v.lpA;                 // soften the top
+        v.hpY = hpA * (v.hpY + v.lp - v.hpX);       // trim the low end
+        v.hpX = v.lp;
+        y = v.hpY * v.gain * v.wobG;
         l += y * v.gl;
         r += y * v.gr;
+        send += y;
       }
+      const wl = this.reverb(send) * this.wet, wr = this.revR * this.wet;
+      l += wl; r += wr;
       // Gentle soft-clip so stacked voices never hard-clip (a common source of crackle).
       l *= 0.8; r *= 0.8;
       L[s] = l > 1 ? 0.6667 : l < -1 ? -0.6667 : l - l * l * l / 3;
@@ -434,7 +500,7 @@ const WORKLET_CODE = DSP_SRC + `
 class Harmoniser extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.dsp = new HarmonyDSP();
+    this.dsp = new HarmonyDSP(sampleRate);
     this.port.onmessage = (e) => this.dsp.onMessage(e.data);
   }
   process(inputs, outputs) {
@@ -464,7 +530,7 @@ async function makeEngine(ctx) {
   }
   {
     // Fallback runs on the main thread, so it needs a big buffer to avoid dropouts.
-    const dsp = new HarmonyDSP();
+    const dsp = new HarmonyDSP(ctx.sampleRate);
     const sp = ctx.createScriptProcessor(2048, 1, 2);
     sp.onaudioprocess = (ev) => dsp.process(
       ev.inputBuffer.getChannelData(0),
@@ -511,27 +577,15 @@ const SCALES = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10] };
 const NOTE_NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 // Voice order: each extra finger adds the next voice.
 const VOICES = [
-  { name: "3rd above",    steps: 2,  semi: 4,   pan: -0.5 },
-  { name: "5th above",    steps: 4,  semi: 7,   pan: 0.5 },
-  { name: "octave below", steps: -7, semi: -12, pan: 0 },
-  { name: "octave above", steps: 7,  semi: 12,  pan: -0.25 },
-  { name: "6th above",    steps: 5,  semi: 9,   pan: 0.3 }
+  // lvl: the octave above is the most exposed/artificial, so it sits lower in the mix.
+  { name: "3rd above",    steps: 2,  semi: 4,   pan: -0.5,  lvl: 1 },
+  { name: "5th above",    steps: 4,  semi: 7,   pan: 0.5,   lvl: 0.9 },
+  { name: "octave below", steps: -7, semi: -12, pan: 0,     lvl: 0.85 },
+  { name: "octave above", steps: 7,  semi: 12,  pan: -0.25, lvl: 0.6 },
+  { name: "6th above",    steps: 5,  semi: 9,   pan: 0.3,   lvl: 0.85 }
 ];
 
-function scaleNoteAt(index, root, scale) {
-  const oct = Math.floor(index / 7);
-  const deg = ((index % 7) + 7) % 7;
-  return root + oct * 12 + scale[deg];
-}
-function nearestIndex(midi, root, scale) {
-  const guess = Math.round(((midi - root) / 12) * 7);
-  let best = guess, bestErr = Infinity;
-  for (let i = guess - 3; i <= guess + 3; i++) {
-    const err = Math.abs(scaleNoteAt(i, root, scale) - midi);
-    if (err < bestErr) { bestErr = err; best = i; }
-  }
-  return best;
-}
+// scaleNoteAt / nearestIndex / NoteFollow live in note-follow.js.
 function midiName(m) {
   const n = Math.round(m);
   return NOTE_NAMES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1);
@@ -593,6 +647,8 @@ let stable = 0, candidate = 0, candidateSince = 0, lastMidi = null, leftLevel = 
 let recorder = null, chunks = [];
 let micStream = null, micSrc = null, engineIn = null, inGain = null, recDry = null;
 const autoLevel = new AutoLevel();
+const follow = new NoteFollow();
+["key", "scale"].forEach((id) => $(id).addEventListener("change", () => follow.reset()));
 const timeBuf = new Float32Array(2048);
 
 $("startBtn").addEventListener("click", start);
@@ -869,13 +925,11 @@ function frame(now) {
   const level = +$("level").value * leftLevel;
   const active = Math.min(stable, 5);
   const perVoice = active ? level * 0.85 / Math.sqrt(active) : 0;
+  if (loop.frame % 2 === 0 && mode === "snap") follow.update(hz > 0 ? lastMidi : null, root, scale);
   const msg = VOICES.map((v, i) => {
     let semi = v.semi;
-    if (mode === "snap" && lastMidi !== null) {
-      const idx = nearestIndex(lastMidi, root, scale);
-      semi = scaleNoteAt(idx + v.steps, root, scale) - lastMidi;
-    }
-    return { semi, gain: i < active ? perVoice : 0, pan: v.pan };
+    if (mode === "snap" && follow.idx !== null) semi = follow.shift(v.steps, root, scale);
+    return { semi, gain: i < active ? perVoice * v.lvl : 0, pan: v.pan };
   });
   node.port.postMessage({ voices: msg });
   showVoices(active);
